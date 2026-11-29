@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>La capserie · marqueurs</title>
+<style>
+  @page { size: A4 portrait; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; color: #111; background: #ddd; }
+  .bar { padding: 16px; background: #111; color: #f6f1e7; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .bar button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 10px 16px; background: #f5b700; cursor: pointer; }
+  .bar p { margin: 0; font-size: 14px; color: #b9b1a2; flex: 1 1 260px; }
+  .page { width: 210mm; height: 297mm; margin: 16px auto; background: #fff; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10mm; page-break-after: always; break-after: page; overflow: hidden; }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  .who { font-size: 26pt; font-weight: 800; letter-spacing: -0.5px; }
+  /* l'image fait 2000 px, le carré noir en occupe 92 % : 19,56 cm d'image = 18 cm de carré noir */
+  .marker { width: 195.6mm; height: 195.6mm; display: block; }
+  .info { font-size: 10.5pt; text-align: center; max-width: 170mm; line-height: 1.45; color: #333; }
+  .info b { color: #111; }
+  .arrow { font-size: 10pt; color: #555; }
+  @media print { body { background: #fff; } .bar { display: none; } .page { margin: 0; } }
+  @media screen and (max-width: 840px) { .page { transform: scale(.42); transform-origin: top center; margin-bottom: calc(-297mm * .58 + 16px); } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button onclick="window.print()">Imprimer</button>
+  <p>Imprime à 100 % (taille réelle, sans « ajuster à la page »). Le carré noir doit mesurer 18 cm. Une feuille par joueur. Si tu imprimes en A3, mets 26 cm dans les réglages du jeu.</p>
+</div>
+
+<div class="page">
+  <div class="who">Joueur 1 · La capserie</div>
+  <img class="marker" src="data/hiro.png" alt="Marqueur Hiro">
+  <div class="info">Pose cette feuille à plat au sol, <b>aux pieds du joueur 1</b>. C'est le joueur 2 qui la vise depuis environ 2 m.<br>Carré noir = <b>18 cm</b>. Papier mat, bien à plat, sans pli ni reflet.</div>
+</div>
+
+<div class="page">
+  <div class="who">Joueur 2 · La capserie</div>
+  <img class="marker" src="data/hiro.png" alt="Marqueur Hiro">
+  <div class="info">Pose cette feuille à plat au sol, <b>aux pieds du joueur 2</b>. C'est le joueur 1 qui la vise depuis environ 2 m.<br>Carré noir = <b>18 cm</b>. Papier mat, bien à plat, sans pli ni reflet.</div>
+</div>
+</body>
+</html>
