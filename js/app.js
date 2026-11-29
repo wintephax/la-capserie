@@ -27,6 +27,8 @@
     markerM: Math.max(0.05, parseFloat(els.markerSize.value) / 100 || 0.18),
     orientation: els.orientation.value,
     hitScale: parseFloat(els.difficulty.value) || 2.5,
+    // vitesse qu'il faut donner à la capsule posée pour qu'elle quitte le goulot (plus haut = plus dur)
+    slide: (parseFloat(els.difficulty.value) || 2.5) >= 4 ? 0.9 : (parseFloat(els.difficulty.value) || 2.5) >= 2 ? 1.4 : 1.0,
     target: Math.max(3, parseInt(els.target.value, 10) || 10),
   });
 
@@ -90,9 +92,12 @@
     s.connect(f).connect(g).connect(a.destination); s.start();
   }
   const sfx = {
-    clink: () => tone([2350, 3720, 5600, 7900], 0.45, 0.25),
-    glass: () => tone([1250, 2900], 0.3, 0.12, 'triangle'),
-    floor: () => noise(0.06, 0.4, 900),
+    // st = force du choc (0 à 1). Hauteur et volume changent un peu à chaque fois, pour ne jamais entendre deux fois le même son.
+    clink: (st) => { const k = st === undefined ? 0.7 : st, d = 0.93 + Math.random() * 0.14; tone([2350 * d, 3720 * d, 5600 * d, 7900 * d], 0.3 + k * 0.3, 0.12 + k * 0.2); },
+    graze: (st) => { const d = 1 + Math.random() * 0.25; tone([3300 * d, 5100 * d], 0.14, 0.07 + (st || 0) * 0.07); },
+    glass: (st, hf) => { const k = st === undefined ? 0.5 : st, f = 950 + (hf === undefined ? 0.4 : hf) * 900; tone([f, f * 2.32], 0.2 + k * 0.2, 0.05 + k * 0.13, 'triangle'); },
+    tick: (v) => { const f = 3800 + Math.random() * 2200; tone([f, f * 1.5], 0.06, 0.03 + (v || 0) * 0.12); },
+    floor: (v) => noise(0.06, 0.12 + (v === undefined ? 0.7 : v) * 0.4, 900),
     whoosh: () => noise(0.25, 0.25, 1800),
     fail: () => tone([220, 165], 0.5, 0.2, 'sawtooth'),
     win: () => { tone([523], 0.2, 0.2); setTimeout(() => tone([659], 0.2, 0.2), 150); setTimeout(() => tone([784, 1046], 0.5, 0.2), 300); },
@@ -213,6 +218,7 @@
     const ag = new THREE.BufferGeometry(); ag.setAttribute('position', new THREE.BufferAttribute(new Float32Array(AIM_N * 3), 3));
     aimDots = new THREE.Points(ag, new THREE.PointsMaterial({ color: 0xffffff, size: 4, sizeAttenuation: false, transparent: true, opacity: 0.85, depthTest: false }));
     aimDots.frustumCulled = false; aimDots.visible = false; world.add(aimDots);
+    initFx();
     applyGeometrySettings();
     if (qs.get('dbg')) { // contour du marqueur, pour vérifier l'alignement
       const m = cfg().markerM, h = m / 2;
@@ -245,37 +251,228 @@
     resetTargetCap();
   }
 
-  const capAnim = { active: false, p: [0, 0, 0], v: [0, 0, 0], spin: [0, 0, 0] };
+  // ---------- Capsule posée : vol, rebonds, roulade, vacillement ----------
+  const UP = new THREE.Vector3(0, 1, 0), XA = new THREE.Vector3(1, 0, 0), ZA = new THREE.Vector3(0, 0, 1);
+  const rotAxis = new THREE.Vector3(), rotQ = new THREE.Quaternion(), qA = new THREE.Quaternion(), qB = new THREE.Quaternion();
+  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), eB = new THREE.Euler();
+  function rotStep(q, w, dt) { // fait tourner q à la vitesse angulaire w (rad/s, repère du jeu)
+    const a = w.length() * dt; if (a < 1e-6) return;
+    q.premultiply(rotQ.setFromAxisAngle(rotAxis.copy(w).normalize(), a));
+  }
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const LIP = 0.0135; // rayon du goulot
+  const capAnim = {
+    mode: null, // fly (en l'air) | roll (roule sur la tranche) | settle (tourne en se couchant) | wobble (vacille sur le goulot)
+    t: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), w: new THREE.Vector3(), target: new THREE.Vector3(),
+    bounces: 0, tilt: 0, tilt0: 0, psi: 0, psiTick: 0, tickAt: -1, dir: 1, face: 0, s: 0, th: 0, turn: 0, roll: 0, amp: 0, yawV: 0,
+    get active() { return this.mode !== null; },
+  };
+  const capOff = new THREE.Vector3(); let capYaw = 0; // décalage et rotation de la capsule sur le goulot (après un effleurement)
   let capRest = null; // position au sol de la capsule tombée
   let holdDown = 0;   // garde la capsule au sol le temps que le score arrive
-  function resetTargetCap() {
-    capAnim.active = false; capRest = null;
-    targetCap.position.set(0, Phys.CAP_Y + 0.0005, 0); targetCap.rotation.set(0, 0, 0);
+  const capR = () => Phys.CAP.r * (targetCap.userData.scale || 1), capHH = () => Phys.CAP.h * (targetCap.userData.scale || 1) / 2;
+
+  // La bouteille tremble quand on tape le verre
+  const bw = { t: 9, ax: 0, az: 0 };
+  function kickBottle(dx, dz, speed, y) {
+    const l = Math.hypot(dx, dz) || 1, a = Math.min(0.04, speed * 0.006 * clamp(y / Phys.BOTTLE.height, 0.15, 1));
+    bw.ax = a * dz / l; bw.az = -a * dx / l; bw.t = 0;
   }
-  function knockTargetCap(dir, speed) {
-    capAnim.active = true;
-    capAnim.p = [0, Phys.CAP_Y, 0];
-    const s = Math.min(2.5, 0.7 + speed * 0.35);
-    capAnim.v = [dir[0] * s, 1.1 + Math.random() * 0.4, dir[2] * s];
-    capAnim.spin = [8 + Math.random() * 8, Math.random() * 4, 6 + Math.random() * 6];
+  function stepBottle(dt) {
+    if (bw.t > 1.2) { if (bottleGroup.rotation.x || bottleGroup.rotation.z) bottleGroup.rotation.set(0, 0, 0); return false; }
+    bw.t += dt;
+    const f = Math.exp(-5.5 * bw.t) * Math.sin(bw.t * 44);
+    bottleGroup.rotation.set(bw.ax * f, 0, bw.az * f);
+    return true;
+  }
+  // Pose la capsule sur le goulot (elle suit la bouteille qui tremble) ; tilt/psi = bascule en cours
+  function placeCapOnBottle(tilt, psi) {
+    const rx = bottleGroup.rotation.x, rz = bottleGroup.rotation.z, h = Phys.CAP_Y, q = targetCap.quaternion;
+    targetCap.position.set(capOff.x - h * rz, h + 0.0005 + LIP * Math.sin(Math.abs(tilt)), capOff.z + h * rx);
+    q.setFromEuler(eB.set(rx, 0, rz));
+    if (tilt) q.multiply(qA.setFromAxisAngle(UP, psi)).multiply(qB.setFromAxisAngle(XA, tilt)).multiply(qA.setFromAxisAngle(UP, -psi));
+    q.multiply(qA.setFromAxisAngle(UP, capYaw));
+  }
+  function resetTargetCap() {
+    capAnim.mode = null; capRest = null; capOff.set(0, 0, 0); capYaw = 0;
+    placeCapOnBottle(0, 0);
+  }
+  // Elle tombe : sa trajectoire vient du choc (direction, force, endroit touché)
+  function knockTargetCap(imp) {
+    const A = capAnim, u = imp.u, n = imp.n;
+    A.mode = 'fly'; A.t = 0; A.bounces = 0; A.tickAt = -1;
+    A.p.copy(targetCap.position);
+    A.v.set(u[0], u[1], u[2]).multiplyScalar(0.7);
+    A.v.applyAxisAngle(UP, rnd(-0.2, 0.2)).multiplyScalar(rnd(0.85, 1.15));
+    if (imp.kind === 'hit' && A.v.y < 0.6) A.v.y += rnd(0.1, 0.9);
+    const sp = A.v.length(); if (sp > 3.8) A.v.multiplyScalar(3.8 / sp);
+    const uh = Math.hypot(A.v.x, A.v.z) || 1e-3, k = Math.min(sp, 3) / capR();
+    // culbute si elle est prise par en dessous ou par le dessus, vrille si elle est prise sur le côté
+    vA.set(A.v.z / uh, 0, -A.v.x / uh); // axe horizontal, en travers de sa course
+    const tumble = clamp(-n[1] * 1.4 + rnd(-0.5, 0.5), -1.6, 1.6) * k * 0.2;
+    const yaw = (n[0] * u[2] - n[2] * u[0]) / (Math.hypot(u[0], u[2]) + 0.01) * k * 0.3 + rnd(-5, 5);
+    A.w.copy(vA).multiplyScalar(tumble).addScaledVector(UP, yaw);
+    if (A.w.length() > 40) A.w.setLength(40);
+  }
+  // Elle tient bon : elle vacille, tourne un peu et glisse de quelques millimètres sur le goulot
+  function wobbleTargetCap(imp) {
+    const A = capAnim, u = imp.u, uh = Math.hypot(u[0], u[2]);
+    A.mode = 'wobble'; A.t = 0; A.tickAt = -1;
+    A.amp = clamp(0.1 + imp.an * 0.04, 0.12, 0.42);
+    A.psi = A.psiTick = uh > 0.05 ? Math.atan2(u[0], u[2]) : rnd(0, 6.28);
+    A.dir = Math.random() < 0.5 ? -1 : 1;
+    A.yawV = rnd(-9, 9);
+    const sh = Math.min(0.006, 0.0015 + uh * 0.003);
+    A.target.copy(capOff); if (uh > 0.05) { A.target.x += u[0] / uh * sh; A.target.z += u[2] / uh * sh; }
+    if (A.target.length() > 0.007) A.target.setLength(0.007);
+  }
+  function startRoll(hs) { // elle retombe sur la tranche et roule en tournant
+    const A = capAnim;
+    A.mode = 'roll'; A.t = 0; A.tickAt = -1;
+    A.s = Math.min(1.5, hs * 0.85); A.th = Math.atan2(A.v.x, A.v.z);
+    A.turn = (Math.random() < 0.5 ? -1 : 1) * rnd(0.5, 2); A.dir = Math.random() < 0.5 ? -1 : 1; A.roll = 0;
+  }
+  function startSettle(axis) { // elle tourne sur elle-même de plus en plus vite en se couchant, comme une pièce
+    const A = capAnim, sg = axis.y >= 0 ? 1 : -1;
+    A.mode = 'settle'; A.t = 0; A.tickAt = -1;
+    A.face = sg > 0 ? 0 : Math.PI;
+    A.psi = A.psiTick = Math.atan2(axis.x * sg, axis.z * sg);
+    A.tilt0 = A.tilt = clamp(Math.acos(Math.min(1, Math.abs(axis.y))), 0.15, 1.25);
+    A.dir = Math.random() < 0.5 ? -1 : 1;
+    A.v.y = 0;
+  }
+  function capTick(vol) { // cliquetis : un tic à chaque demi-tour
+    const A = capAnim;
+    if (Math.abs(A.psi - A.psiTick) > Math.PI && A.t - A.tickAt > 0.05) { A.psiTick = A.psi; A.tickAt = A.t; sfx.tick(vol); }
   }
   function layTargetCapDown() {
     if (capAnim.active || capRest) return;
-    capRest = [0.09, 0.004, 0.06];
-    targetCap.position.set(capRest[0], capRest[1], capRest[2]); targetCap.rotation.set(0.15, 0.6, 0);
+    capRest = [0.09, capHH(), 0.06];
+    targetCap.position.set(capRest[0], capRest[1], capRest[2]); targetCap.rotation.set(0, 0.6, 0);
   }
   function stepCapAnim(dt) {
-    if (!capAnim.active) return;
-    const p = capAnim.p, v = capAnim.v;
-    v[1] -= Phys.G * dt; p[0] += v[0] * dt; p[1] += v[1] * dt; p[2] += v[2] * dt;
-    targetCap.rotation.x += capAnim.spin[0] * dt; targetCap.rotation.z += capAnim.spin[2] * dt;
-    if (p[1] < 0.004) {
-      p[1] = 0.004;
-      if (Math.abs(v[1]) > 0.5) { v[1] = -v[1] * 0.35; v[0] *= 0.6; v[2] *= 0.6; sfx.floor(); }
-      else { capAnim.active = false; capRest = p.slice(); targetCap.rotation.set(Math.random() < 0.5 ? 0 : Math.PI, Math.random() * 6, 0); }
+    const A = capAnim; if (!A.mode) return;
+    const R = capR(), HH = capHH(), q = targetCap.quaternion;
+    A.t += dt;
+    if (A.mode === 'wobble') {
+      const tilt = A.amp * Math.exp(-3.2 * A.t);
+      A.psi += A.dir * 15 * dt;
+      capOff.lerp(A.target, 1 - Math.exp(-10 * dt));
+      capYaw += A.yawV * dt; A.yawV *= Math.exp(-3 * dt);
+      capTick(tilt / A.amp * 0.5);
+      if (tilt < 0.012) { A.mode = null; placeCapOnBottle(0, 0); } else placeCapOnBottle(tilt, A.psi);
+      return;
     }
-    targetCap.position.set(p[0], p[1], p[2]);
+    if (A.mode === 'fly') {
+      A.v.y -= Phys.G * dt; A.p.addScaledVector(A.v, dt);
+      rotStep(q, A.w, dt);
+      vA.copy(UP).applyQuaternion(q);
+      const sinT = Math.sqrt(Math.max(0, 1 - vA.y * vA.y)), floorY = R * sinT + HH * Math.abs(vA.y);
+      if (A.p.y < floorY && A.v.y < 0) {
+        A.p.y = floorY;
+        const hit = -A.v.y, hs = Math.hypot(A.v.x, A.v.z);
+        if (hit > 0.55 && A.bounces < 6) {
+          // rebond : hauteur, direction et rotation changent à chaque fois
+          A.bounces++;
+          A.v.y = hit * rnd(0.28, 0.52);
+          const f = rnd(0.5, 0.8); A.v.x *= f; A.v.z *= f;
+          A.v.applyAxisAngle(UP, rnd(-0.45, 0.45));
+          A.w.multiplyScalar(0.35); A.w.x += rnd(-1, 1) * (5 + hit * 5); A.w.y += rnd(-1, 1) * 8; A.w.z += rnd(-1, 1) * (5 + hit * 5);
+          sfx.tick(Math.min(1, hit / 3)); burst(A.p, 4, 0.5, DUST, 0.4);
+        } else if (hs > 0.5 && (sinT > 0.9 || Math.random() < 0.15)) startRoll(hs);
+        else startSettle(vA);
+      } else if (A.t > 6) { A.p.y = HH; startSettle(UP); }
+      targetCap.position.copy(A.p);
+      return;
+    }
+    if (A.mode === 'roll') {
+      A.s -= dt;
+      A.th += A.turn * dt * (1 + 0.5 / (Math.max(0, A.s) + 0.25));
+      const lean = Math.min(0.6, 0.12 / (Math.max(0, A.s) + 0.15));
+      A.p.x += Math.sin(A.th) * A.s * dt; A.p.z += Math.cos(A.th) * A.s * dt;
+      A.p.y = R * Math.cos(lean) + HH * Math.sin(lean);
+      A.roll += A.s / R * dt;
+      q.setFromAxisAngle(UP, A.th).multiply(qA.setFromAxisAngle(ZA, -(Math.PI / 2 - lean) * A.dir)).multiply(qB.setFromAxisAngle(UP, A.roll * A.dir));
+      targetCap.position.copy(A.p);
+      if (A.t - A.tickAt > 0.1) { A.tickAt = A.t; sfx.tick(0.04); }
+      if (A.s < 0.2 || A.t > 1.3) { A.v.set(Math.sin(A.th) * A.s, 0, Math.cos(A.th) * A.s); startSettle(vA.copy(UP).applyQuaternion(q)); }
+      return;
+    }
+    // settle
+    A.tilt = A.tilt0 * Math.exp(-4.5 * A.t);
+    A.psi += A.dir * dt * Math.min(50, 6 + 4 * A.tilt0 / (A.tilt + 0.04));
+    const d = Math.exp(-5 * dt); A.v.x *= d; A.v.z *= d; A.p.x += A.v.x * dt; A.p.z += A.v.z * dt;
+    capTick(A.tilt / A.tilt0 * 0.45);
+    if (A.tilt < 0.02) { A.tilt = 0; A.mode = null; }
+    A.p.y = R * Math.sin(A.tilt) + HH * Math.cos(A.tilt);
+    q.setFromAxisAngle(UP, A.psi).multiply(qA.setFromAxisAngle(XA, A.tilt + A.face));
+    targetCap.position.copy(A.p);
+    if (!A.mode) capRest = A.p.toArray();
   }
+
+  // ---------- Effets d'impact : étincelles, onde, ralenti ----------
+  const SP_N = 64, GOLD = [1, 0.8, 0.3], WHITE = [1, 1, 1], DUST = [0.8, 0.72, 0.58], GLASS = [0.75, 0.95, 1];
+  let sparks = null, ring = null, ringT = 9, ringMax = 0.15, spNext = 0, spAny = false, slowUntil = 0;
+  const spVel = new Float32Array(SP_N * 3), spLife = new Float32Array(SP_N), spMax = new Float32Array(SP_N);
+  function initFx() {
+    const dot = document.createElement('canvas'); dot.width = dot.height = 32;
+    const dg = dot.getContext('2d'), gr = dg.createRadialGradient(16, 16, 1, 16, 16, 16);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    dg.fillStyle = gr; dg.fillRect(0, 0, 32, 32);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SP_N * 3).fill(-50), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(SP_N * 4), 4)); // rouge, vert, bleu, opacité
+    sparks = new THREE.Points(g, new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: new THREE.CanvasTexture(dot), vertexColors: true, transparent: true, depthTest: false, depthWrite: false }));
+    sparks.frustumCulled = false; sparks.visible = false; world.add(sparks);
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d'); x.strokeStyle = '#fff'; x.lineWidth = 9; x.beginPath(); x.arc(64, 64, 52, 0, Math.PI * 2); x.stroke();
+    ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false, depthWrite: false }));
+    ring.visible = false; world.add(ring);
+  }
+  function xyz(at) { return at.isVector3 ? [at.x, at.y, at.z] : at; }
+  function burst(at, n, speed, rgb, up) { // gerbe de n étincelles
+    if (!sparks) return;
+    const a = xyz(at), pos = sparks.geometry.attributes.position.array, col = sparks.geometry.attributes.color.array;
+    for (let i = 0; i < n; i++) {
+      const k = spNext; spNext = (spNext + 1) % SP_N;
+      const th = Math.random() * 6.283, cz = Math.random() * 2 - 1, sr = Math.sqrt(1 - cz * cz), sp = speed * rnd(0.3, 1);
+      spVel[k * 3] = Math.cos(th) * sr * sp; spVel[k * 3 + 1] = cz * sp + (up || 0); spVel[k * 3 + 2] = Math.sin(th) * sr * sp;
+      pos[k * 3] = a[0]; pos[k * 3 + 1] = a[1]; pos[k * 3 + 2] = a[2];
+      col[k * 4] = rgb[0]; col[k * 4 + 1] = rgb[1]; col[k * 4 + 2] = rgb[2]; col[k * 4 + 3] = 1;
+      spLife[k] = spMax[k] = rnd(0.22, 0.5);
+    }
+    spAny = true; sparks.visible = true;
+  }
+  function flash(at, size, rgb) { // onde de choc
+    if (!ring) return;
+    const a = xyz(at); ring.position.set(a[0], a[1], a[2]); ring.material.color.setRGB(rgb[0], rgb[1], rgb[2]);
+    ringT = 0; ringMax = size; ring.visible = true;
+  }
+  function stepFx(dt) {
+    if (ring && ring.visible) {
+      ringT += dt;
+      const k = Math.min(1, ringT / 0.3), sc = ringMax * (0.15 + 0.85 * (1 - (1 - k) * (1 - k)));
+      ring.scale.set(sc, sc, 1); ring.material.opacity = (1 - k) * 0.9;
+      if (k >= 1) ring.visible = false;
+    }
+    if (!spAny) return;
+    const pos = sparks.geometry.attributes.position.array, col = sparks.geometry.attributes.color.array;
+    let any = false;
+    for (let k = 0; k < SP_N; k++) {
+      if (spLife[k] <= 0) continue;
+      spLife[k] -= dt;
+      const i = k * 3;
+      if (spLife[k] <= 0) { pos[i + 1] = -50; col[k * 4 + 3] = 0; continue; }
+      any = true;
+      spVel[i + 1] -= 5 * dt;
+      pos[i] += spVel[i] * dt; pos[i + 1] += spVel[i + 1] * dt; pos[i + 2] += spVel[i + 2] * dt;
+      col[k * 4 + 3] = spLife[k] / spMax[k];
+    }
+    sparks.geometry.attributes.position.needsUpdate = true; sparks.geometry.attributes.color.needsUpdate = true;
+    spAny = any; if (!any) sparks.visible = false;
+  }
+  function pulseCrosshair() { const c = $('crosshair'); c.classList.remove('hit'); void c.offsetWidth; c.classList.add('hit'); }
 
   function onResize() {
     if (demo) {
@@ -364,6 +561,8 @@
 
   // ---------- Lancer ----------
   let sim = null, simInfo = null, flightEnd = 0;
+  const projW = new THREE.Vector3(); // rotation de la capsule lancée
+  function tumble(m) { projW.set(rnd(-1, 1), rnd(-0.5, 0.5), rnd(-1, 1)).setLength(m); } // après un choc, elle culbute
   function camFrame() {
     world.updateMatrixWorld(true);
     const inv = world.matrixWorld.clone().invert();
@@ -428,7 +627,9 @@
     audio();
     const c = cfg();
     const tp = throwParams(power, lateral, elev);
-    sim = new Phys.Sim(tp.pos, tp.vel, { hitScale: c.hitScale, targetUp: !targetIsDown(), curve: curve || 0, side: tp.side });
+    sim = new Phys.Sim(tp.pos, tp.vel, { hitScale: c.hitScale, slide: c.slide, targetUp: !targetIsDown(), curve: curve || 0, side: tp.side });
+    projectile.quaternion.setFromAxisAngle(XA, 0.3);
+    projW.set(0, sim.spin, 0).applyQuaternion(projectile.quaternion); // elle part à plat en tournant sur elle-même
     simInfo = { curve: !!curve, bouncesAtHit: 0, bottleAtHit: 0, reported: false };
     trailPts = [];
     projectile.visible = true;
@@ -453,18 +654,38 @@
     if (!sim.done) {
       const ev = sim.step(dt);
       for (const e of ev) {
-        if (e.type === 'floor') sfx.floor();
-        if (e.type === 'bottle') { sfx.glass(); buzz(10); }
+        if (e.type === 'floor') { const st = Math.min(1, e.speed / 2.5); sfx.floor(st); burst(e.at, 3 + (st * 4 | 0), 0.5, DUST, 0.5); tumble(8 + st * 14); }
+        if (e.type === 'bottle') {
+          const st = Math.min(1, e.speed / 6);
+          sfx.glass(st, e.at[1] / Phys.BOTTLE.height); buzz(10 + (st * 20 | 0));
+          burst(e.at, 5 + (st * 6 | 0), 0.8 + st, GLASS, 0.2); kickBottle(-e.n[0], -e.n[2], e.speed, e.at[1]); tumble(12 + st * 16);
+        }
         if (e.type === 'cap') {
-          simInfo.bouncesAtHit = sim.bounces; simInfo.bottleAtHit = sim.bottleHits;
-          sfx.clink(); buzz(e.knock ? [40, 30, 80] : 30);
-          if (e.knock) { knockTargetCap(sim.impact.dir, sim.impact.speed); holdDown = performance.now() + 2600; }
+          simInfo.bouncesAtHit = sim.bounces; simInfo.bottleAtHit = sim.bottleHits; simInfo.kind = e.kind;
+          const st = Math.min(1, e.speed / 8);
+          if (e.knock) {
+            sfx.clink(st); buzz(e.kind === 'pop' ? [20, 20, 20, 20, 70] : [40, 30, 80]);
+            burst(e.at, 14 + (st * 14 | 0), 1.2 + st * 1.8, GOLD, 0.5); flash(e.at, 0.2 + st * 0.12, GOLD); pulseCrosshair();
+            knockTargetCap(sim.impact); holdDown = performance.now() + 2600;
+            slowUntil = performance.now() + 220; // court ralenti pour voir partir la capsule
+          } else {
+            sfx.graze(st); if (e.kind === 'top') sfx.glass(st * 0.6, 1); buzz(25);
+            burst(e.at, 6, 0.8, WHITE, 0.3); flash(e.at, 0.1, WHITE);
+            wobbleTargetCap(sim.impact);
+          }
+          tumble(14 + st * 16);
           const res = sim.result, info = simInfo; setTimeout(() => report(res, info), 650);
         }
         if (e.type === 'end' && !simInfo.reported && sim.result === 'miss') { const info = simInfo; setTimeout(() => report('miss', info), 200); }
       }
       projectile.position.set(sim.p[0], sim.p[1], sim.p[2]);
-      projectile.rotation.y += sim.spin * dt; projectile.rotation.x = 0.3;
+      if (sim.p[1] <= Phys.CAP.r * 0.31 && Math.abs(sim.v[1]) < 0.01) { // elle glisse au sol : elle se couche à plat
+        vA.copy(UP).applyQuaternion(projectile.quaternion);
+        qA.setFromUnitVectors(vA, vB.set(0, vA.y >= 0 ? 1 : -1, 0));
+        projectile.quaternion.premultiply(qB.identity().slerp(qA, 1 - Math.exp(-14 * dt)));
+        projW.x = 0; projW.z = 0; projW.y *= Math.exp(-6 * dt);
+      }
+      rotStep(projectile.quaternion, projW, dt);
       trailPts.push([sim.p[0], sim.p[1], sim.p[2]]); if (trailPts.length > 60) trailPts.shift();
       const arr = trail.geometry.attributes.position.array;
       for (let i = 0; i < 60; i++) { const q = trailPts[Math.min(i, trailPts.length - 1)] || [0, -10, 0]; arr[i * 3] = q[0]; arr[i * 3 + 1] = q[1]; arr[i * 3 + 2] = q[2]; }
@@ -481,24 +702,26 @@
     const figure = result === 'knock' && (info.curve || info.bouncesAtHit > 0 || info.bottleAtHit > 0);
     let figName = '';
     if (figure) figName = info.bouncesAtHit > 0 ? 'Rebond' : info.bottleAtHit > 0 ? 'Carambolage' : 'Effet';
-    if (mode === 'solo') return soloReport(result, figName);
+    const flavor = result === 'knock' ? ({ pop: 'En l\'air ! ', slide: 'Elle glisse… ' }[info.kind] || '')
+      : result === 'touch' ? (info.kind === 'top' ? 'Sur le dessus… elle tient bon' : 'Effleurée… elle vacille') : '';
+    if (mode === 'solo') return soloReport(result, figName, flavor);
     const player = mode === 'local' ? state.turn : me;
-    pendingFigure = figName;
+    pendingFigure = figName; pendingFlavor = flavor;
     act({ kind: 'throw', player, result, figure: !!figure });
   }
-  let pendingFigure = '';
+  let pendingFigure = '', pendingFlavor = '';
 
   // ---------- Entraînement solo ----------
-  function soloReport(result, fig) {
+  function soloReport(result, fig, flavor) {
     solo.throws++;
     if (result === 'knock') {
       solo.hits++; solo.streak++; solo.best = Math.max(solo.best, solo.streak);
       solo.capDown = true;
-      toast(fig ? fig + ' ! Tombée !' : 'Tombée !', 'Série : ' + solo.streak, 1800);
-      setTimeout(() => { solo.capDown = false; resetTargetCap(); renderHud(); }, 1900);
+      toast((fig ? fig + ' ! ' : '') + flavor + 'Tombée !', 'Série : ' + solo.streak, 1800);
+      setTimeout(() => { solo.capDown = false; resetTargetCap(); renderHud(); }, 2400);
     } else {
       solo.streak = 0;
-      toast(result === 'touch' ? 'Effleurée…' : 'Raté', result === 'touch' ? 'Il faut la faire tomber' : '', 1200);
+      toast(result === 'touch' ? flavor : 'Raté', result === 'touch' ? 'Il faut la faire tomber' : '', 1400);
     }
     renderHud();
   }
@@ -661,10 +884,14 @@
       if (vis !== tracked) { tracked = vis; distShown = ''; setTrack(vis); renderHint(); }
     }
     if (gauge) $('gaugeFill').style.height = (gaugeValue() * 100).toFixed(1) + '%';
-    stepSim(dt);
-    stepCapAnim(dt);
+    const gdt = now < slowUntil ? dt * 0.35 : dt; // court ralenti au moment où la capsule tombe
+    stepSim(gdt);
+    const shaking = stepBottle(gdt);
+    stepCapAnim(gdt);
     if (targetIsDown() || now < holdDown) layTargetCapDown();
     else if (capRest || capAnim.active) { if (!capAnim.active) resetTargetCap(); }
+    else if (shaking) placeCapOnBottle(0, 0); // la capsule suit la bouteille qui tremble
+    stepFx(gdt);
     updateAim();
     if (overlayOpen()) return; // un écran plein (règles, fin de partie) cache la 3D : inutile de la dessiner
     renderer.render(scene, camera);
@@ -695,8 +922,8 @@
   function announce(L) {
     const P = state.players;
     if (L.type === 'knock') {
-      const fig = pendingFigure && isMine(L.player) ? pendingFigure + ' ! ' : (L.bonus ? 'Figure ! ' : '');
-      pendingFigure = '';
+      const fig = (pendingFigure && isMine(L.player) ? pendingFigure + ' ! ' : (L.bonus ? 'Figure ! ' : '')) + (isMine(L.player) ? pendingFlavor : '');
+      pendingFigure = ''; pendingFlavor = '';
       const other = 1 - L.player;
       if (L.win) { if (mode === 'local' || isMine(L.player)) sfx.win(); else sfx.fail(); return; }
       if (mode === 'local') toast(fig + P[L.player].name + ' la fait tomber ! +' + L.gain, P[other].name + ' remet sa capsule : revanche x' + state.level, 3200);
@@ -710,7 +937,8 @@
       if (mode === 'local' || isMine(L.player)) toast('Revanche ratée ! Bois ' + g + ' 🍺', (mode === 'local' ? P[L.player].name + ' : ' : '') + '-1 point', 3600);
       else toast(P[L.player].name + ' rate sa revanche', 'Il perd 1 point et boit ' + g + ' 🍺', 3200);
     } else if (L.type === 'touch' || L.type === 'miss') {
-      const txt = L.type === 'touch' ? 'Effleurée… ça compte pas' : 'Raté';
+      const txt = L.type === 'touch' ? ((isMine(L.player) && pendingFlavor) || 'Effleurée…') + ' Ça compte pas' : 'Raté';
+      pendingFlavor = '';
       if (mode === 'local' || isMine(L.player)) toast(txt, 'Au tour de ' + P[1 - L.player].name, 1600);
       else toast(P[L.player].name + ' : ' + (L.type === 'touch' ? 'effleurée' : 'raté'), 'À toi !', 1600);
     }
@@ -956,6 +1184,7 @@
       const oP = new THREE.Vector3(), oQ = new THREE.Quaternion();
       gyroCarry(new THREE.Vector3().fromArray(p), new THREE.Quaternion(), r0, r1, oP, oQ); return oP.toArray();
     },
+    get capMode() { return capAnim.mode; }, get capPos() { return targetCap.position.toArray(); }, get impact() { return sim && sim.impact; },
     camFrame: () => { const f = camFrame(); return { pos: f.pos.toArray(), fwd: f.fwd.toArray(), up: f.up.toArray(), right: f.right.toArray() }; },
   };
 })();

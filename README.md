@@ -34,3 +34,11 @@ puis http://localhost:8000 (la caméra marche sur localhost). Pour un téléphon
 - Performance : la définition du rendu 3D baisse toute seule si le téléphone peine, ressources 3D et sons partagés, pas de rendu derrière les écrans pleins.
 - Réseau : détection de coupure, reconnexion automatique de l'invité, lien d'invitation `?join=CODE` (toucher le code en jeu pour le partager).
 - Jeu : aperçu de la trajectoire en mode Jauge (entraînement et difficulté Facile), précision affichée en solo, écran maintenu allumé, son et vibrations coupables dans le menu.
+
+## Version 3 (novembre 2026) : chocs et effets
+- Le choc est calculé selon l'endroit touché et l'angle d'arrivée (`capImpact` dans `js/physics.js`) : de face la capsule part droit, de biais sur le côté, par en dessous elle saute, poussée par le dessus elle glisse. Frôlée ou tapée à plat sur le dessus, elle vacille et tient bon.
+- La capsule lancée ne revient plus toujours vers le lanceur : elle s'arrête net, part sur le côté, continue ou rebondit selon le choc. Les rebonds au sol et sur le verre varient un peu à chaque fois, et le verre renvoie selon sa forme (corps, épaule, goulot).
+- La capsule tombée culbute ou vrille, rebondit plusieurs fois, roule parfois sur la tranche, puis tourne sur elle-même en se couchant.
+- Effets : étincelles, onde de choc, court ralenti, bouteille qui tremble, sons et vibrations selon la force du choc.
+- Difficulté : zone de contact aplatie comme une vraie capsule. En Normal, environ un tiers de lancers gagnants en moins qu'avant (mesuré par simulation). Le tir « Rebond », presque impossible avant, devient jouable mais reste un pari.
+- Sans marqueur : case « Jouer sans marqueur » sur l'accueil, valable pour toutes les parties.

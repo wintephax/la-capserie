@@ -83,3 +83,5 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:1px}
 .check{display:flex;gap:12px;align-items:flex-start;text-align:left;background:#1a1a1a;border-radius:var(--radius);padding:12px 14px;font-size:15px;cursor:pointer}
 .check input{width:22px;height:22px;flex:none;margin:2px 0 0;padding:0;accent-color:var(--gold)}
 .check small{color:var(--muted);font-size:13px}
+#crosshair.hit{animation:hit .4s ease-out}
+@keyframes hit{0%{transform:scale(2);border-color:var(--gold);box-shadow:0 0 18px var(--gold)}}

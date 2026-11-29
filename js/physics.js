@@ -9,31 +9,71 @@
   };
   const CAP = { r: 0.0145, h: 0.006 };
   const CAP_Y = BOTTLE.height + CAP.h / 2; // centre de la capsule cible
+  let KP = 1.15, BMIN = 1.7;
+  let VERT = 0.8; // aplatissement de la zone de contact (hauteur / largeur)
 
-  function bottleRadiusAt(y) {
+  const V_POP = 0.8; // vitesse verticale (m/s) à partir de laquelle la capsule posée saute du goulot
+
+  function segAt(y) {
     const p = BOTTLE.profile;
+    for (let i = 1; i < p.length; i++) if (y <= p[i][0]) return i;
+    return p.length - 1;
+  }
+  function bottleRadiusAt(y) {
     if (y < 0 || y > BOTTLE.height) return -1;
-    for (let i = 1; i < p.length; i++) {
-      if (y <= p[i][0]) {
-        const t = (y - p[i - 1][0]) / (p[i][0] - p[i - 1][0] || 1);
-        return p[i - 1][1] + t * (p[i][1] - p[i - 1][1]);
-      }
-    }
-    return p[p.length - 1][1];
+    const p = BOTTLE.profile, i = segAt(y);
+    const t = (y - p[i - 1][0]) / (p[i][0] - p[i - 1][0] || 1);
+    return p[i - 1][1] + t * (p[i][1] - p[i - 1][1]);
+  }
+  // pente du verre (variation du rayon avec la hauteur) : sert à orienter le rebond sur l'épaule ou le goulot
+  function bottleSlopeAt(y) {
+    const p = BOTTLE.profile, i = segAt(Math.max(0, Math.min(BOTTLE.height, y)));
+    return (p[i][1] - p[i - 1][1]) / (p[i][0] - p[i - 1][0] || 1e-6);
   }
 
-  // opts: { hitScale, targetUp (bool), curve (m/s² latéral, signé), side: [x,y,z] vecteur latéral }
+  // Choc entre la capsule lancée (vitesse v) et la capsule posée sur le goulot.
+  // n : normale au point de contact, de la capsule posée vers la capsule lancée.
+  // slide : vitesse horizontale minimale (m/s) pour que la capsule posée quitte le goulot.
+  // Renvoie la vitesse u prise par la capsule posée, la vitesse de la lancée après le choc, et le type de choc.
+  function capImpact(v, n, slide) {
+    const speed = Math.hypot(v[0], v[1], v[2]);
+    const vn = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+    const an = Math.max(0, -vn);                      // vitesse d'approche le long de la normale
+    const vt = [v[0] - vn * n[0], v[1] - vn * n[1], v[2] - vn * n[2]];
+    const vtl = Math.hypot(vt[0], vt[1], vt[2]);      // vitesse de glissement
+    const top = Math.max(0, n[1]);                    // 1 = choc pile sur le dessus
+    const jn = an * 0.75 * (1 + top);                 // appui : plus fort quand la bouteille encaisse le choc
+    const jf = Math.min(0.3 * vtl, 0.5 * jn);         // frottement, limité par l'appui
+    // la capsule posée part à l'opposé de la normale, entraînée en plus par le frottement
+    const u = [-n[0] * an * 0.75, -n[1] * an * 0.75, -n[2] * an * 0.75];
+    if (vtl > 1e-6) for (let k = 0; k < 3; k++) u[k] += vt[k] / vtl * jf;
+    if (u[1] < 0) u[1] = 0;                           // ce qui pousse vers le bas est encaissé par la bouteille
+    const uh = Math.hypot(u[0], u[2]);
+    const pop = u[1] > V_POP;
+    const knock = pop || uh > slide;
+    // hit : choc franc · pop : touchée par en dessous, elle saute · slide : poussée par le dessus, elle glisse
+    // top : tapée sur le dessus, elle tient · graze : frôlée, elle vacille
+    const kind = knock ? (pop && u[1] > uh * 0.6 ? 'pop' : top > 0.55 ? 'slide' : 'hit') : (top > 0.55 ? 'top' : 'graze');
+    // la capsule posée frotte sur le goulot : elle se comporte comme un peu plus lourde, donc la lancée
+    // s'arrête presque net sur un choc de face, part sur le côté si elle touche de biais, rebondit si ça tient bon
+    const jp = knock ? an * (KP + 0.35 * top) : an * 1.5;
+    const out = [0, 0, 0];
+    for (let k = 0; k < 3; k++) out[k] = v[k] + n[k] * jp - (vtl > 1e-6 ? vt[k] / vtl * jf : 0);
+    return { knock, kind, u, out, speed, an, top };
+  }
+
+  // opts: { hitScale, slide, targetUp (bool), curve (m/s² latéral, signé), side: [x,y,z] vecteur latéral, rand: () => 0..1 }
   function Sim(pos, vel, opts) {
     this.p = pos.slice();
     this.v = vel.slice();
-    this.o = Object.assign({ hitScale: 2, targetUp: true, curve: 0, side: [1, 0, 0] }, opts || {});
+    this.o = Object.assign({ hitScale: 2, slide: 1.4, targetUp: true, curve: 0, side: [1, 0, 0], rand: Math.random }, opts || {});
     this.t = 0;
     this.bounces = 0;
     this.bottleHits = 0;
     this.done = false;
     this.result = 'miss';
     this.impact = null;
-    this.spin = 20 + Math.random() * 10;
+    this.spin = 20 + this.o.rand() * 10;
   }
 
   Sim.prototype.step = function (dt) {
@@ -41,9 +81,10 @@
     const ev = [];
     const sub = Math.max(1, Math.ceil(dt / 0.002));
     const h = dt / sub;
-    const o = this.o;
+    const o = this.o, rnd = o.rand;
     const R = CAP.r;
-    const hitR = CAP.r * o.hitScale;
+    // zone de contact autour de la capsule posée : large (selon la difficulté) mais aplatie, comme une capsule
+    const ca = R * (o.hitScale + 0.6), cb = Math.max(R * BMIN, ca * VERT);
     for (let k = 0; k < sub && !this.done; k++) {
       const p = this.p, v = this.v;
       // effet : accélération latérale qui s'atténue
@@ -59,36 +100,46 @@
       // capsule cible
       if (o.targetUp) {
         const dx = p[0], dy = p[1] - CAP_Y, dz = p[2];
-        const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (d < hitR + R * 0.6) {
-          const horiz = Math.sqrt(dx * dx + dz * dz);
-          const speed = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-          const centered = 1 - Math.min(1, horiz / (hitR + R * 0.6));
-          const knock = centered > 0.3 || speed > 5;
-          this.result = knock ? 'knock' : 'touch';
-          this.impact = { speed, centered, dir: [v[0] / (speed || 1), v[1] / (speed || 1), v[2] / (speed || 1)] };
-          ev.push({ type: 'cap', knock });
-          // rebond de la capsule lancée
-          v[0] *= -0.25; v[2] *= -0.25; v[1] = Math.abs(v[1]) * 0.3 + 0.4;
-          o.targetUp = false; // le résultat est acquis, on laisse retomber
-          continue;
+        if ((dx * dx + dz * dz) / (ca * ca) + (dy * dy) / (cb * cb) < 1) {
+          let n = [dx / (ca * ca), dy / (cb * cb), dz / (ca * ca)];
+          let nl = Math.hypot(n[0], n[1], n[2]) || 1;
+          n = [n[0] / nl, n[1] / nl, n[2] / nl];
+          // une capsule n'est jamais parfaitement ronde ni à plat : un peu d'aléa sur l'angle du choc
+          const j = [n[0] + (rnd() - 0.5) * 0.2, n[1] + (rnd() - 0.5) * 0.2, n[2] + (rnd() - 0.5) * 0.2];
+          nl = Math.hypot(j[0], j[1], j[2]) || 1;
+          if ((v[0] * j[0] + v[1] * j[1] + v[2] * j[2]) < 0) n = [j[0] / nl, j[1] / nl, j[2] / nl];
+          if (v[0] * n[0] + v[1] * n[1] + v[2] * n[2] < 0) {
+            const imp = capImpact(v, n, o.slide);
+            this.result = imp.knock ? 'knock' : 'touch';
+            this.impact = { speed: imp.speed, an: imp.an, kind: imp.kind, u: imp.u, n, at: p.slice(), dir: [v[0] / (imp.speed || 1), v[1] / (imp.speed || 1), v[2] / (imp.speed || 1)] };
+            ev.push({ type: 'cap', knock: imp.knock, kind: imp.kind, speed: imp.speed, at: p.slice() });
+            // la capsule lancée repart selon l'angle du choc (plus toujours vers le lanceur), avec un peu de désordre
+            const ol = Math.hypot(imp.out[0], imp.out[1], imp.out[2]);
+            for (let q = 0; q < 3; q++) v[q] = (imp.out[q] + (rnd() - 0.5) * 0.3 * ol) * 0.9;
+            o.targetUp = false; // le résultat est acquis, on laisse retomber
+            continue;
+          }
         }
       }
 
-      // bouteille (verre)
+      // bouteille (verre) : rebond selon la forme (corps droit, épaule inclinée, goulot)
       const br = bottleRadiusAt(p[1]);
       if (br > 0) {
         const hr = Math.sqrt(p[0] * p[0] + p[2] * p[2]);
         if (hr < br + R * 0.5) {
-          const nx = p[0] / (hr || 1), nz = p[2] / (hr || 1);
-          const vn = v[0] * nx + v[2] * nz;
+          const hx = p[0] / (hr || 1), hz = p[2] / (hr || 1);
+          const sl = bottleSlopeAt(p[1]), nl = Math.hypot(1, sl);
+          const nx = hx / nl, ny = -sl / nl, nz = hz / nl;
+          const vn = v[0] * nx + v[1] * ny + v[2] * nz;
           if (vn < 0) {
-            v[0] -= 1.5 * vn * nx; v[2] -= 1.5 * vn * nz;
-            v[0] *= 0.7; v[2] *= 0.7;
+            v[0] -= 1.5 * vn * nx; v[1] -= 1.5 * vn * ny; v[2] -= 1.5 * vn * nz;
+            const a = (rnd() - 0.5) * 0.3, ca2 = Math.cos(a), sa = Math.sin(a), f = 0.65 + rnd() * 0.15;
+            const x = v[0], z = v[2];
+            v[0] = (x * ca2 - z * sa) * f; v[2] = (x * sa + z * ca2) * f;
             this.bottleHits++;
-            ev.push({ type: 'bottle', speed: -vn });
+            ev.push({ type: 'bottle', speed: -vn, at: p.slice(), n: [nx, ny, nz] });
           }
-          p[0] = nx * (br + R * 0.5); p[2] = nz * (br + R * 0.5);
+          p[0] = hx * (br + R * 0.5); p[2] = hz * (br + R * 0.5);
         }
       }
 
@@ -96,10 +147,13 @@
       if (p[1] < R * 0.3) {
         p[1] = R * 0.3;
         if (v[1] < -0.35) {
-          v[1] = -v[1] * 0.45;
-          v[0] *= 0.75; v[2] *= 0.75;
+          // une capsule ne rebondit jamais deux fois pareil : hauteur, frottement et direction varient un peu
+          const e = 0.48 * (0.85 + 0.3 * rnd()), f = 0.75 * (0.9 + 0.2 * rnd());
+          const a = (rnd() - 0.5) * 0.16, ca2 = Math.cos(a), sa = Math.sin(a), x = v[0], z = v[2];
+          v[1] = -v[1] * e;
+          v[0] = (x * ca2 - z * sa) * f; v[2] = (x * sa + z * ca2) * f;
           this.bounces++;
-          ev.push({ type: 'floor', speed: v[1] });
+          ev.push({ type: 'floor', speed: v[1], at: p.slice() });
         } else {
           v[1] = 0;
           v[0] *= 1 - 3 * h; v[2] *= 1 - 3 * h; // glisse
@@ -114,7 +168,7 @@
     return ev;
   };
 
-  const api = { Sim, BOTTLE, CAP, CAP_Y, G, bottleRadiusAt };
+  const api = { Sim, BOTTLE, CAP, CAP_Y, G, bottleRadiusAt, bottleSlopeAt, capImpact, _tune: (v, k, b) => { VERT = v; if (k) KP = k; if (b) BMIN = b; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CapsPhysics = api;
 })(typeof self !== 'undefined' ? self : this);
