@@ -850,7 +850,7 @@
   // Aperçu de la trajectoire (mode Jauge, en entraînement ou en Facile)
   function updateAim() {
     if (!gauge || !gauge.preview || !anchor.visible) { aimDots.visible = false; return; }
-    const sp = shotParams(), tp = throwParams(gaugeValue(), sp.lateral, sp.elev);
+    const sp = shotParams(), tp = throwParams(gaugeValue(), sp.lateral + sway.ax, sp.elev + sway.ay); // même tremblement que le vrai lancer
     const ps = new Phys.Sim(tp.pos, tp.vel, { targetUp: false, curve: sp.curve, side: tp.side, wind: wind.vec });
     const arr = aimDots.geometry.attributes.position.array;
     let n = 0;
