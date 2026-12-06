@@ -37,14 +37,15 @@
 
   // ---------- Classement (gardé sur ce téléphone, par pseudo) ----------
   const LV = Rules.LEVELS;
-  const rkey = (n) => String(n || '').trim().toLowerCase();
+  // préfixe : un pseudo comme « constructor » ou « __proto__ » ne doit pas tomber sur une propriété héritée
+  const rkey = (n) => 'p:' + String(n || '').trim().toLowerCase();
   const Ratings = {
     all() { try { const a = JSON.parse(store.get('ratings', '{}')); return a && typeof a === 'object' ? a : {}; } catch (e) { return {}; } },
-    rec(name) { const r = this.all()[rkey(name)]; return r || { name, elo: Rules.ELO_START, w: 0, l: 0 }; },
+    rec(name) { const a = this.all(), k = rkey(name); const r = Object.prototype.hasOwnProperty.call(a, k) ? a[k] : null; return r && typeof r === 'object' ? r : { name, elo: Rules.ELO_START, w: 0, l: 0 }; },
     get(name) { return Rules.cleanElo(this.rec(name).elo); },
     save(name, elo, won) {
       const a = this.all(), k = rkey(name);
-      const r = a[k] || { name, elo: Rules.ELO_START, w: 0, l: 0 };
+      const r = Object.prototype.hasOwnProperty.call(a, k) && a[k] && typeof a[k] === 'object' ? a[k] : { name, elo: Rules.ELO_START, w: 0, l: 0 };
       r.name = String(name).slice(0, 16); r.elo = Rules.cleanElo(elo); if (won) r.w++; else r.l++; r.t = Date.now();
       a[k] = r; store.set('ratings', JSON.stringify(a));
     },
