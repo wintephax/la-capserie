@@ -886,7 +886,7 @@
     if (!(mode === 'host' || mode === 'guest')) return;
     const r3 = (x) => Math.round(x * 1000) / 1000;
     let pts = rec.pts;
-    if (pts.length > 90) { const k = Math.ceil(pts.length / 90); pts = pts.filter((_, i) => i % k === 0 || i === pts.length - 1); }
+    if (pts.length > 110) { const k = Math.ceil(pts.length / 110); pts = pts.filter((_, i) => i % k === 0 || i === pts.length - 1); }
     send({
       t: 'replay', player: me,
       pts: pts.map((q) => q.map(r3)),
@@ -916,7 +916,8 @@
         for (const e of ev) if (e.type === 'floor' || e.type === 'bottle' || e.type === 'cap') {
           rec.ev.push({ t: sim.t, type: e.type, kind: e.kind, knock: !!e.knock, speed: e.speed, at: e.at, n: e.n || (sim.impact && sim.impact.n), u: e.type === 'cap' && sim.impact ? sim.impact.u : null });
         }
-        if (ev.some((e) => e.type === 'cap') || sim.done || sim.t > 1.6) sendReplay(rec, sim);
+        // envoyé au choc sur la capsule, ou à la fin du vol (un lob ou un rebond peut toucher tard)
+        if (ev.some((e) => e.type === 'cap') || sim.done) sendReplay(rec, sim);
       }
       for (const e of ev) {
         if (e.type === 'floor') { const st = Math.min(1, e.speed / 2.5); sfx.floor(st); burst(e.at, 3 + (st * 4 | 0), 0.5, DUST, 0.5); tumble(8 + st * 14); }
@@ -1122,7 +1123,7 @@
   }
   function playReplay(m) {
     if (!home.on || !m || !Array.isArray(m.pts) || m.pts.length < 2) return;
-    const pts = m.pts.filter((q) => Array.isArray(q) && q.length === 4 && q.every((x) => typeof x === 'number' && isFinite(x))).slice(0, 120);
+    const pts = m.pts.filter((q) => Array.isArray(q) && q.length === 4 && q.every((x) => typeof x === 'number' && isFinite(x))).slice(0, 130);
     if (pts.length < 2) return;
     const ev = (Array.isArray(m.ev) ? m.ev : []).filter((e) => e && typeof e.t === 'number').slice(0, 20);
     home.rep = { pts, ev, i: 0, t: 0, end: pts[pts.length - 1][0], v: Array.isArray(m.vEnd) ? m.vEnd.map(Number) : [0, 0, 0], tail: 0, p: new THREE.Vector3(), spin: rnd(18, 28) };
