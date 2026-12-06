@@ -21,6 +21,21 @@
       <input id="name" maxlength="16" autocomplete="off" placeholder="Ton pseudo">
     </label>
 
+    <div class="rank-card" id="rankCard">
+      <div class="rank-top">
+        <div><div class="rank-elo" id="rankElo">1000</div><div class="small">classement</div></div>
+        <div class="rank-lvl"><b id="rankLvl">Niveau 1</b><span class="small" id="rankLvlTxt">Distance de base</span></div>
+      </div>
+      <div class="rank-bar"><div id="rankBarFill"></div></div>
+      <p class="small" id="rankNext">Niveau 2 à 1040 : encore 5 victoires</p>
+      <details class="rank-more">
+        <summary>Classement de ce téléphone et niveaux</summary>
+        <ol id="rankBoard" class="rank-board"></ol>
+        <ul class="rank-levels" id="rankLevels"></ul>
+        <p class="small">Partie gagnée : +8. Partie perdue : -9. Ton niveau suit ton classement, il monte et il redescend. Le classement est gardé sur ce téléphone, sous ton pseudo.</p>
+      </details>
+    </div>
+
     <div class="btns">
       <button class="btn primary" id="btnHost">Créer une partie</button>
       <div class="join-row">
@@ -50,9 +65,6 @@
           <option value="1.3">Pro (taille réelle)</option>
         </select>
       </label>
-      <label class="field">Points pour gagner
-        <input id="target" type="number" min="3" max="50" value="10">
-      </label>
     </details>
 
     <p class="small"><a href="marqueurs.html" target="_blank">Imprimer les marqueurs</a> · <a href="#" id="howLink">Comment jouer</a> · <a href="#" id="demoLink">Essayer sans marqueur</a></p>
@@ -71,13 +83,24 @@
       <li><b>Mode Jauge</b> : choisis une figure (Direct, Rebond, Effet), maintiens le doigt appuyé, relâche au bon moment de la jauge.</li>
       <li>Une figure réussie (rebond au sol ou effet) qui fait tomber la capsule rapporte +1 bonus.</li>
     </ol>
+    <h3>Niveaux et classement</h3>
+    <ul>
+      <li>Chaque partie gagnée rapporte <b>+8</b> au classement, chaque partie perdue coûte <b>-9</b>. On commence à 1000.</li>
+      <li>Ton niveau suit ton classement. Niveau 1 : distance de base. Niveaux 2, 3 et 4 : la bouteille que tu vises recule de 40 cm, 80 cm puis 1,20 m. Niveaux 5 et 6 : un ventilateur souffle en plus sur la capsule.</li>
+      <li>Le vent change à chaque lancer. La flèche en haut de l'écran montre d'où il pousse et sa force (de 0 à 5) : vise plus à gauche ou plus à droite pour compenser, et un peu plus fort s'il souffle de face.</li>
+      <li>Chacun joue à son niveau : contre un joueur plus fort, sa bouteille à lui est plus loin.</li>
+      <li>En entraînement solo, touche l'étiquette du niveau pour essayer tous les niveaux.</li>
+    </ul>
     <h3>Règles maison</h3>
     <ul>
       <li>Faire tomber la capsule de l'autre : <b>+1 point</b>. L'autre remet sa capsule et a droit à une <b>revanche</b>.</li>
       <li>Revanche réussie : ça compte <b>double</b>, et c'est à l'autre d'avoir sa revanche, qui comptera <b>triple</b>, et ainsi de suite.</li>
-      <li>Revanche ratée : <b>-1 point</b> et on boit. 1 gorgée pour une première revanche, 2 si on avait été touché pendant une revanche, etc.</li>
+      <li>Revanche ratée : <b>-1 point</b> et on boit une part de sa bière (1/3, 1/4 ou 1/5 selon ce qu'on a choisi avant la partie). Si c'était une revanche de revanche, c'est le double, puis le triple…</li>
+      <li>La bouteille de l'autre se vide à l'écran. Vide, elle sonne plus clair, vacille plus, et un gros choc dans le haut du verre peut faire tomber la capsule (c'est assez aléatoire).</li>
+      <li>Plus on a bu, plus le viseur tangue.</li>
+      <li>Celui qui finit toutes ses bières a perdu.</li>
       <li>Le choc dépend de l'endroit touché : de face la capsule part droit, de biais elle part sur le côté, par en dessous elle saute. Frôlée ou tapée à plat sur le dessus, elle vacille mais tient bon, et ça ne compte pas.</li>
-      <li>Premier à 10 points (modifiable dans les réglages).</li>
+      <li>Premier à 10 points (on choisit avant la partie : 5, 10, 15 ou 20).</li>
     </ul>
     <h3>Astuces marqueur</h3>
     <ul>
@@ -85,6 +108,35 @@
       <li>Bonne lumière, papier mat, pas de reflet. Indique la vraie taille du carré noir dans les réglages.</li>
     </ul>
     <button class="btn primary" id="howBack">Compris</button>
+  </div>
+</section>
+
+<!-- Avant la partie : la bière -->
+<section id="setup" class="screen hidden">
+  <div class="home-inner">
+    <h2>Avant de commencer</h2>
+    <p class="tagline">Revanche ratée = on boit une part de sa bière (le double si c'était une revanche de revanche). Celui qui finit toutes ses bières a perdu.</p>
+    <label class="field" id="name2Row">Pseudo du joueur 2
+      <input id="name2" maxlength="16" autocomplete="off" placeholder="Joueur 2">
+    </label>
+    <div class="field">En combien de fois on finit sa bière ?
+      <div class="seg wide" id="setPortions">
+        <button data-v="3">3 fois</button><button data-v="4">4 fois</button><button data-v="5">5 fois</button>
+      </div>
+    </div>
+    <div class="field">Combien de bières chacun ?
+      <div class="seg wide" id="setBeers">
+        <button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5">5</button>
+      </div>
+    </div>
+    <div class="field">Points pour gagner
+      <div class="seg wide" id="setTarget">
+        <button data-v="5">5</button><button data-v="10">10</button><button data-v="15">15</button><button data-v="20">20</button>
+      </div>
+    </div>
+    <p class="small" id="setupSummary"></p>
+    <button class="btn primary" id="setupGo">Commencer la partie</button>
+    <button class="btn ghost" id="setupBack">Retour</button>
   </div>
 </section>
 
@@ -102,13 +154,17 @@
 <section id="hud" class="hidden">
   <div id="touch"></div>
   <header class="scorebar">
-    <div class="pl" id="pl0"><span class="nm"></span><span class="sc">0</span><span class="dk"></span></div>
+    <div class="pl" id="pl0"><span class="nm"></span><span class="sc">0</span><span class="dk"></span><span class="el"></span></div>
     <div class="mid"><div id="turnLabel">…</div><div id="levelBadge" class="badge hidden">REVANCHE x2</div></div>
-    <div class="pl right" id="pl1"><span class="nm"></span><span class="sc">0</span><span class="dk"></span></div>
+    <div class="pl right" id="pl1"><span class="nm"></span><span class="sc">0</span><span class="dk"></span><span class="el"></span></div>
   </header>
   <div class="status-row">
     <span id="trackPill" class="pill bad">Cherche le marqueur…</span>
     <span id="netPill" class="pill hidden"></span>
+  </div>
+  <div class="status-row second">
+    <span id="levelPill" class="pill lvl">Niveau 1</span>
+    <span id="windPill" class="pill wind hidden"><span id="windArrow" class="arrow">➜</span><b id="windVal">0,0</b></span>
   </div>
   <div id="crosshair"></div>
   <div id="toast" class="hidden"></div>
@@ -145,6 +201,7 @@
   <div class="home-inner center">
     <h2 id="overTitle">Victoire</h2>
     <p id="overText" class="tagline"></p>
+    <div id="overRating" class="over-rating hidden"></div>
     <button class="btn primary" id="overRestart">Revanche générale</button>
     <button class="btn ghost" id="overQuit">Quitter</button>
   </div>

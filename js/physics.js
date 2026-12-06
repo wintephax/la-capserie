@@ -12,7 +12,8 @@
   let KP = 1.15, BMIN = 1.7;
   let VERT = 0.8; // aplatissement de la zone de contact (hauteur / largeur)
 
-  const V_POP = 0.8; // vitesse verticale (m/s) à partir de laquelle la capsule posée saute du goulot
+  const V_POP = 0.8;
+  const SHAKE_Y = 0.1, SHAKE_V = 3.2; // choc dans le verre qui peut faire tomber la capsule : hauteur (m) et vitesse (m/s) minimales // vitesse verticale (m/s) à partir de laquelle la capsule posée saute du goulot
 
   function segAt(y) {
     const p = BOTTLE.profile;
@@ -62,11 +63,14 @@
     return { knock, kind, u, out, speed, an, top };
   }
 
-  // opts: { hitScale, slide, targetUp (bool), curve (m/s² latéral, signé), side: [x,y,z] vecteur latéral, rand: () => 0..1 }
+  // opts: { hitScale, slide, targetUp (bool), curve (m/s² latéral, signé), side: [x,y,z] vecteur latéral,
+  //         wind: [x,0,z] poussée du ventilateur (m/s², horizontale, s'applique tant que la capsule vole),
+  //         fill: bière restante dans la bouteille visée (0 vide à 1 pleine), rand: () => 0..1 }
   function Sim(pos, vel, opts) {
     this.p = pos.slice();
     this.v = vel.slice();
-    this.o = Object.assign({ hitScale: 2, slide: 1.4, targetUp: true, curve: 0, side: [1, 0, 0], rand: Math.random }, opts || {});
+    this.o = Object.assign({ hitScale: 2, slide: 1.4, targetUp: true, curve: 0, side: [1, 0, 0], wind: null, fill: 1, rand: Math.random }, opts || {});
+    if (!this.o.wind) this.o.wind = [0, 0, 0];
     this.t = 0;
     this.bounces = 0;
     this.bottleHits = 0;
@@ -90,6 +94,8 @@
       // effet : accélération latérale qui s'atténue
       const c = o.curve * Math.exp(-this.t * 1.5);
       v[0] += o.side[0] * c * h; v[2] += o.side[2] * c * h;
+      // vent du ventilateur : pousse la capsule tant qu'elle est en l'air (au sol, le frottement l'emporte)
+      if (p[1] > R * 0.6) { v[0] += o.wind[0] * h; v[2] += o.wind[2] * h; }
       v[1] -= G * h;
       // léger frein aérodynamique
       const drag = 1 - 0.08 * h;
@@ -138,6 +144,19 @@
             v[0] = (x * ca2 - z * sa) * f; v[2] = (x * sa + z * ca2) * f;
             this.bottleHits++;
             ev.push({ type: 'bottle', speed: -vn, at: p.slice(), n: [nx, ny, nz] });
+            // Gros choc dans le haut du verre : la bouteille tremble et la capsule posée peut tomber.
+            // Assez aléatoire, et bien plus probable quand la bouteille est vide (plus légère, elle vacille plus).
+            if (o.targetUp && this.bottleHits === 1 && p[1] > SHAKE_Y) {
+              const f = Math.max(0, Math.min(1, o.fill)), hard = Math.max(0, Math.min(1, (-vn - SHAKE_V) / 4));
+              const chance = hard * (0.08 + 0.32 * (1 - f)) * (p[1] > 0.165 ? 1.3 : 1);
+              if (hard > 0 && rnd() < chance) {
+                const u = [-nx * (0.9 + rnd() * 0.6), 0.6 + rnd() * 0.6, -nz * (0.9 + rnd() * 0.6)];
+                this.result = 'knock';
+                this.impact = { speed: -vn, an: -vn, kind: 'shake', u, n: [nx, 0.3, nz], at: [0, CAP_Y, 0], dir: [-nx, 0, -nz] };
+                ev.push({ type: 'cap', knock: true, kind: 'shake', speed: -vn, at: [0, CAP_Y, 0] });
+                o.targetUp = false;
+              }
+            }
           }
           p[0] = hx * (br + R * 0.5); p[2] = hz * (br + R * 0.5);
         }
