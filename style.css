@@ -44,18 +44,18 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:1px}
 /* HUD */
 #hud{position:fixed;inset:0;z-index:10}
 #touch{position:absolute;inset:0;touch-action:none}
-.scorebar{position:absolute;max-height:96px;top:calc(8px + var(--safe-top));left:8px;right:8px;display:flex;gap:8px;align-items:stretch;pointer-events:none}
+.scorebar{position:absolute;max-height:104px;top:calc(8px + var(--safe-top));left:8px;right:8px;display:flex;gap:8px;align-items:stretch;pointer-events:none}
 .pl{flex:1;background:var(--panel);border-radius:var(--radius);padding:8px 12px;display:flex;flex-direction:column;border:2px solid transparent;min-width:0}
 .pl.right{text-align:right}
 .pl.active{border-color:var(--gold)}
 .pl .nm{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pl .sc{font-size:30px;font-weight:800;line-height:1.05}
-.pl .dk{font-size:12px;color:var(--muted);min-height:16px}
+.pl .dk{font-size:12px;color:var(--muted);min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mid{flex:1.1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;background:var(--panel);border-radius:var(--radius);padding:6px}
 #turnLabel{font-weight:700;font-size:13px;line-height:1.2}
 .badge{white-space:nowrap;background:var(--red);color:#fff;font-weight:800;font-size:13px;padding:3px 8px;border-radius:999px;animation:pulse 1s infinite}
 @keyframes pulse{50%{transform:scale(1.08)}}
-.status-row{position:absolute;top:calc(112px + var(--safe-top));left:0;right:0;display:flex;gap:8px;justify-content:center;pointer-events:none}
+.status-row{position:absolute;top:calc(118px + var(--safe-top));left:0;right:0;display:flex;gap:8px;justify-content:center;pointer-events:none}
 .pill{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--panel)}
 .pill.ok{color:var(--green)} .pill.bad{color:#ffb4ad}
 #crosshair{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
@@ -85,3 +85,35 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:1px}
 .check small{color:var(--muted);font-size:13px}
 #crosshair.hit{animation:hit .4s ease-out}
 @keyframes hit{0%{transform:scale(2);border-color:var(--gold);box-shadow:0 0 18px var(--gold)}}
+
+/* Classement et niveaux */
+.rank-card{background:#1a1a1a;border-radius:var(--radius);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.rank-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
+.rank-elo{font-size:34px;font-weight:800;line-height:1;color:var(--gold)}
+.rank-lvl{display:flex;flex-direction:column;align-items:flex-end;text-align:right}
+.rank-lvl b{font-size:18px}
+.rank-bar{height:8px;border-radius:999px;background:#2c2c2c;overflow:hidden}
+#rankBarFill{height:100%;width:0;background:var(--gold);border-radius:999px;transition:width .4s}
+.rank-more summary{cursor:pointer;font-size:14px;color:var(--muted)}
+.rank-board{margin:8px 0;padding-left:22px;font-size:14px}
+.rank-board li{margin:3px 0}
+.rank-board li.me{color:var(--gold);font-weight:700}
+.rank-board .r{float:right;font-variant-numeric:tabular-nums}
+.rank-levels{margin:6px 0;padding-left:18px;font-size:13px;color:#e7e0d2}
+.rank-levels li.on{color:var(--gold);font-weight:700}
+.pl .el{font-size:11px;color:var(--gold);min-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.status-row.second{top:calc(146px + var(--safe-top))}
+.pill.lvl{color:var(--gold);pointer-events:auto}
+.pill.wind{display:flex;align-items:center;gap:6px;color:#bfe6ff;font-size:14px}
+.pill.wind .arrow{display:inline-block;font-size:18px;line-height:1;transition:transform .5s}
+.pill.wind.strong{color:#ffb4ad}
+.over-rating{background:#1a1a1a;border-radius:var(--radius);padding:12px 14px;font-size:15px;line-height:1.5}
+.over-rating b{color:var(--gold)}
+.over-rating .up{color:var(--green);font-weight:800}
+.over-rating .down{color:var(--red);font-weight:800}
+
+/* Avant la partie */
+.seg.wide{width:100%;justify-content:space-between;background:#1f1f1f;margin-top:4px}
+.seg.wide button{flex:1;padding:10px 0;font-size:16px}
+#setup h2{margin:12px 0 0}
+#crosshair{transition:none}

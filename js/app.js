@@ -12,25 +12,78 @@
     get(k, d) { try { const v = localStorage.getItem('capserie.' + k); return v === null ? d : v; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('capserie.' + k, v); } catch (e) {} },
   };
-  const els = { name: $('name'), markerSize: $('markerSize'), orientation: $('orientation'), difficulty: $('difficulty'), target: $('target') };
+  const els = { name: $('name'), name2: $('name2'), markerSize: $('markerSize'), orientation: $('orientation'), difficulty: $('difficulty') };
   els.name.value = store.get('name', '');
+  els.name2.value = store.get('name2', '');
   els.markerSize.value = store.get('markerSize', '18');
   els.orientation.value = store.get('orientation', 'floor');
   els.difficulty.value = store.get('difficulty', '2.5');
-  els.target.value = store.get('target', '10');
+  // choix d'avant partie (bière et score), gardés d'une partie à l'autre
+  const setup = { portions: +store.get('portions', '4') || 4, beers: +store.get('beers', '1') || 1, target: +store.get('target', '10') || 10 };
   Object.keys(els).forEach((k) => els[k].addEventListener('change', () => store.set(k, els[k].value)));
   const noMarker = $('noMarker');
   noMarker.checked = store.get('noMarker', '0') === '1';
   noMarker.addEventListener('change', () => store.set('noMarker', noMarker.checked ? '1' : '0'));
   const cfg = () => ({
     name: (els.name.value || '').trim().slice(0, 16) || 'Joueur 1',
+    name2: (els.name2.value || '').trim().slice(0, 16) || 'Joueur 2',
     markerM: Math.max(0.05, parseFloat(els.markerSize.value) / 100 || 0.18),
     orientation: els.orientation.value,
     hitScale: parseFloat(els.difficulty.value) || 2.5,
     // vitesse qu'il faut donner à la capsule posée pour qu'elle quitte le goulot (plus haut = plus dur)
     slide: (parseFloat(els.difficulty.value) || 2.5) >= 4 ? 0.9 : (parseFloat(els.difficulty.value) || 2.5) >= 2 ? 1.4 : 1.0,
-    target: Math.max(3, parseInt(els.target.value, 10) || 10),
+    target: Math.max(3, setup.target || 10),
   });
+
+  // ---------- Classement (gardé sur ce téléphone, par pseudo) ----------
+  const LV = Rules.LEVELS;
+  const rkey = (n) => String(n || '').trim().toLowerCase();
+  const Ratings = {
+    all() { try { const a = JSON.parse(store.get('ratings', '{}')); return a && typeof a === 'object' ? a : {}; } catch (e) { return {}; } },
+    rec(name) { const r = this.all()[rkey(name)]; return r || { name, elo: Rules.ELO_START, w: 0, l: 0 }; },
+    get(name) { return Rules.cleanElo(this.rec(name).elo); },
+    save(name, elo, won) {
+      const a = this.all(), k = rkey(name);
+      const r = a[k] || { name, elo: Rules.ELO_START, w: 0, l: 0 };
+      r.name = String(name).slice(0, 16); r.elo = Rules.cleanElo(elo); if (won) r.w++; else r.l++; r.t = Date.now();
+      a[k] = r; store.set('ratings', JSON.stringify(a));
+    },
+  };
+  const fmt1 = (x) => String(x).replace('.', ',');
+  function nextLevel(L) { return LV[L.n] || null; } // LEVELS[n] = niveau n+1
+  function winsToReach(elo, target) { // victoires d'affilée qu'il faut pour atteindre ce classement
+    return Math.max(0, Math.ceil((target - elo) / Rules.ELO_WIN));
+  }
+  function renderRank() {
+    const nm = (els.name.value || '').trim().slice(0, 16) || 'Joueur 1';
+    const r = Ratings.rec(nm), elo = Rules.cleanElo(r.elo), L = Rules.levelForElo(elo), N = nextLevel(L);
+    $('rankElo').textContent = elo;
+    $('rankLvl').textContent = 'Niveau ' + L.n;
+    $('rankLvlTxt').textContent = L.label;
+    const lo = L.elo || Rules.ELO_START - 40, hi = N ? N.elo : L.elo + 40;
+    $('rankBarFill').style.width = (N ? clamp((elo - lo) / (hi - lo), 0, 1) * 100 : 100).toFixed(0) + '%';
+    const n = N ? winsToReach(elo, N.elo) : 0;
+    $('rankNext').textContent = (r.w + r.l ? r.w + ' victoire' + (r.w > 1 ? 's' : '') + ', ' + r.l + ' défaite' + (r.l > 1 ? 's' : '') + '. ' : 'Pas encore de partie classée. ')
+      + (N ? 'Niveau ' + N.n + ' à ' + N.elo + ' : encore ' + n + ' victoire' + (n > 1 ? 's' : '') + ' d\'affilée.' : 'Niveau maximum !');
+    const board = Object.values(Ratings.all()).filter((x) => x && x.name).sort((a, b) => b.elo - a.elo).slice(0, 8);
+    const ol = $('rankBoard'); ol.innerHTML = '';
+    if (!board.length) { const li = document.createElement('li'); li.textContent = 'Personne n\'a encore joué de partie classée ici.'; ol.appendChild(li); }
+    board.forEach((x) => {
+      const li = document.createElement('li'), sp = document.createElement('span');
+      li.textContent = x.name + ' · niv. ' + Rules.levelForElo(x.elo).n;
+      sp.className = 'r'; sp.textContent = x.elo; li.appendChild(sp);
+      if (rkey(x.name) === rkey(nm)) li.className = 'me';
+      ol.appendChild(li);
+    });
+    const ul = $('rankLevels'); ul.innerHTML = '';
+    LV.forEach((l) => {
+      const li = document.createElement('li');
+      li.textContent = 'Niveau ' + l.n + (l.elo ? ' (dès ' + l.elo + ')' : '') + ' : ' + l.label + (l.wind ? ', vent ' + fmt1(l.wind[0]) + ' à ' + fmt1(l.wind[1]) : '') + (l.n === 5 || l.n === 6 ? ', bouteille à 1,20 m' : '');
+      if (l.n === L.n) li.className = 'on';
+      ul.appendChild(li);
+    });
+  }
+  els.name.addEventListener('input', renderRank);
 
   // ---------- État ----------
   let mode = null;        // solo | local | host | guest
@@ -43,6 +96,9 @@
   let demo = false;
   let muted = store.get('muted', '0') === '1';
   let gyroOn = store.get('gyro', '1') === '1';
+  let soloLevel = 0;      // niveau choisi en entraînement (index dans LEVELS)
+  let ratedSeq = -1;      // dernière fin de partie déjà comptée au classement
+  let ratingNote = null;  // résumé du classement pour l'écran de fin
 
   // Garde l'écran allumé pendant la partie
   let wakeLock = null;
@@ -55,7 +111,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && mode) keepAwake(); });
 
   function show(id) {
-    ['home', 'how', 'lobby', 'over'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
+    ['home', 'how', 'lobby', 'over', 'setup'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
   }
 
   // ---------- Son ----------
@@ -95,7 +151,12 @@
     // st = force du choc (0 à 1). Hauteur et volume changent un peu à chaque fois, pour ne jamais entendre deux fois le même son.
     clink: (st) => { const k = st === undefined ? 0.7 : st, d = 0.93 + Math.random() * 0.14; tone([2350 * d, 3720 * d, 5600 * d, 7900 * d], 0.3 + k * 0.3, 0.12 + k * 0.2); },
     graze: (st) => { const d = 1 + Math.random() * 0.25; tone([3300 * d, 5100 * d], 0.14, 0.07 + (st || 0) * 0.07); },
-    glass: (st, hf) => { const k = st === undefined ? 0.5 : st, f = 950 + (hf === undefined ? 0.4 : hf) * 900; tone([f, f * 2.32], 0.2 + k * 0.2, 0.05 + k * 0.13, 'triangle'); },
+    // verre : plus la bouteille est vide, plus le son est clair et résonne longtemps
+    glass: (st, hf, fill) => {
+      const k = st === undefined ? 0.5 : st, e = 1 - (fill === undefined ? 1 : fill);
+      const f = (950 + (hf === undefined ? 0.4 : hf) * 900) * (0.8 + e * 0.75);
+      tone([f, f * 2.32, f * 3.9], 0.18 + k * 0.2 + e * 0.5, 0.05 + k * 0.13, e > 0.5 ? 'sine' : 'triangle');
+    },
     tick: (v) => { const f = 3800 + Math.random() * 2200; tone([f, f * 1.5], 0.06, 0.03 + (v || 0) * 0.12); },
     floor: (v) => noise(0.06, 0.12 + (v === undefined ? 0.7 : v) * 0.4, 900),
     whoosh: () => noise(0.25, 0.25, 1800),
@@ -172,10 +233,16 @@
     const pts = Phys.BOTTLE.profile.map((p) => new THREE.Vector2(p[1], p[0]));
     pts.unshift(new THREE.Vector2(0, 0));
     pts.push(new THREE.Vector2(0.0105, Phys.BOTTLE.height));
-    const glass = new THREE.MeshStandardMaterial({ color: 0x3a1c04, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.92 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x5a3208, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.5, depthWrite: false });
     const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 40), glass);
-    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.0313, 0.0313, 0.07, 40, 1, true), new THREE.MeshStandardMaterial({ map: labelTexture(), roughness: 0.8 }));
-    label.position.y = 0.075;
+    body.renderOrder = 2;
+    // la bière dedans : son niveau suit ce qu'il reste au joueur
+    beerMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0xc77a12, roughness: 0.3, metalness: 0, transparent: true, opacity: 0.92 }));
+    foamMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.9 }));
+    foamMesh.rotation.x = -Math.PI / 2;
+    beerMesh.renderOrder = 1; foamMesh.renderOrder = 1;
+    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.0313, 0.0313, 0.05, 40, 1, true), new THREE.MeshStandardMaterial({ map: labelTexture(), roughness: 0.8 }));
+    label.position.y = 0.07;
     // reflet
     const shine = new THREE.Mesh(new THREE.PlaneGeometry(0.006, 0.12), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 }));
     shine.position.set(-0.014, 0.08, 0.028); shine.rotation.y = -0.4;
@@ -185,8 +252,31 @@
     rg.addColorStop(0, 'rgba(0,0,0,.55)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); sg.fillStyle = rg; sg.fillRect(0, 0, 64, 64);
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.001;
-    g.add(shadow, body, label, shine);
+    g.add(shadow, beerMesh, foamMesh, body, label, shine);
+    setBeerLevel(1);
     return g;
+  }
+  // Bière restante (0 à 1) -> hauteur du liquide : le corps de la bouteille contient presque tout
+  let beerMesh = null, foamMesh = null, beerShown = -1, beerFill = 1, beerWant = 1;
+  const BEER_TOP = 0.19;
+  function beerHeight(f) { return f <= 0 ? 0 : 0.006 + Math.pow(f, 1.1) * (BEER_TOP - 0.006); }
+  function setBeerLevel(f) {
+    if (!beerMesh || Math.abs(f - beerShown) < 0.002) return;
+    beerShown = f;
+    const h = beerHeight(f);
+    beerMesh.visible = foamMesh.visible = h > 0.003;
+    if (!beerMesh.visible) return;
+    const prof = Phys.BOTTLE.profile, pts = [new THREE.Vector2(0, 0.004)];
+    for (const q of prof) if (q[0] > 0.004 && q[0] < h) pts.push(new THREE.Vector2(q[1] * 0.9, q[0]));
+    const rTop = Phys.bottleRadiusAt(h) * 0.9;
+    pts.push(new THREE.Vector2(rTop, h), new THREE.Vector2(0, h));
+    beerMesh.geometry.dispose(); beerMesh.geometry = new THREE.LatheGeometry(pts, 28);
+    foamMesh.position.y = h + 0.0008; foamMesh.scale.setScalar(rTop);
+  }
+  function wantedFill() { // bière restante dans la bouteille visée
+    if (mode === 'solo' || !state) return 1;
+    const b = Rules.beerInfo(state, targetIdx());
+    return b ? b.fill : 1;
   }
 
   function initThree() {
@@ -219,6 +309,7 @@
     aimDots = new THREE.Points(ag, new THREE.PointsMaterial({ color: 0xffffff, size: 4, sizeAttenuation: false, transparent: true, opacity: 0.85, depthTest: false }));
     aimDots.frustumCulled = false; aimDots.visible = false; world.add(aimDots);
     initFx();
+    initWindFx();
     applyGeometrySettings();
     if (qs.get('dbg')) { // contour du marqueur, pour vérifier l'alignement
       const m = cfg().markerM, h = m / 2;
@@ -236,10 +327,11 @@
     if (c.orientation === 'stand' && !demo) {
       // marqueur debout face au joueur : la bouteille est posée devant son bord bas
       world.rotation.set(-Math.PI / 2, 0, 0);
-      world.position.set(0, 0.07, c.markerM / 2);
+      worldBase.set(0, 0.07, c.markerM / 2);
     } else {
-      world.rotation.set(0, 0, 0); world.position.set(0, 0, 0);
+      world.rotation.set(0, 0, 0); worldBase.set(0, 0, 0);
     }
+    placeWorld();
     if (hitScaleShown !== c.hitScale) {
       hitScaleShown = c.hitScale;
       targetCap.clear();
@@ -249,6 +341,151 @@
       targetCap.userData.scale = vis;
     }
     resetTargetCap();
+  }
+
+  // ---------- Niveaux : recul de la bouteille ----------
+  // Le repère du jeu (bouteille à l'origine) est décalé derrière le marqueur, dans l'axe joueur → marqueur.
+  // La physique et l'affichage suivent tous les deux ce repère : rien d'autre ne change.
+  const worldBase = new THREE.Vector3();
+  const lane = { back: 0, dir: new THREE.Vector3(0, 0, -1), haveDir: false, off: new THREE.Vector3() };
+  const laneV = new THREE.Vector3(), laneM = new THREE.Matrix4();
+  function curLevel() {
+    if (mode === 'solo') return LV[soloLevel] || LV[0];
+    if (!state) return LV[0];
+    return Rules.levelForElo(state.players[mode === 'local' ? state.turn : me].elo);
+  }
+  function placeWorld() {
+    lane.off.copy(lane.dir).multiplyScalar(lane.back);
+    world.position.copy(lane.off).applyQuaternion(world.quaternion).add(worldBase);
+  }
+  const DEMO_PITCH = 0.258, DEMO_D = 1.95, DEMO_EYE = 0.75;
+  function demoAnchor() { // sans marqueur : le téléphone se redresse un peu quand la bouteille recule
+    const m = cfg().markerM, pitch = DEMO_PITCH * Math.atan(DEMO_EYE / (DEMO_D + lane.back)) / Math.atan(DEMO_EYE / DEMO_D);
+    anchor.matrix.makeRotationX(pitch).multiply(laneM.makeTranslation(0, -DEMO_EYE / m, -DEMO_D / m));
+  }
+  function updateLane(dt) {
+    const want = curLevel().back, flying = !!(sim && !sim.done), capBusy = capAnim.active || !!capRest;
+    if (!flying && !capBusy && anchor.visible) {
+      // direction joueur → marqueur, à plat : elle suit doucement le joueur s'il change de place
+      world.updateMatrixWorld(true);
+      camera.getWorldPosition(laneV); world.worldToLocal(laneV);
+      laneV.add(lane.off); laneV.y = 0; // caméra vue depuis le marqueur
+      if (laneV.lengthSq() > 0.04) {
+        laneV.normalize().negate();
+        if (!lane.haveDir || lane.dir.dot(laneV) < -0.3) { lane.dir.copy(laneV); lane.haveDir = true; }
+        else lane.dir.lerp(laneV, 1 - Math.exp(-dt * 1.2)).normalize();
+      }
+    }
+    if (!flying) { // la bouteille glisse vers sa nouvelle place quand le niveau change
+      lane.back += (want - lane.back) * (1 - Math.exp(-dt * 2.5));
+      if (Math.abs(want - lane.back) < 0.002) lane.back = want;
+    }
+    placeWorld();
+    if (demo) demoAnchor();
+  }
+  // plus la bouteille est loin, plus on lance haut (sinon même à fond la capsule n'arrive pas)
+  const extraElev = () => curLevel().back * 4 * Math.PI / 180;
+
+  // ---------- Ventilateur et vent (façon Paper Toss : direction et force changent à chaque lancer) ----------
+  const WIND_K = 0.6; // force affichée (0 à 5) -> poussée en m/s²
+  const wind = { w: 0, dir: new THREE.Vector3(1, 0, 0), vec: [0, 0, 0], level: -1, shownAt: 0 };
+  let fan = null, fanBlades = null, streaks = null;
+  const ST_N = 22, stPos = new Float32Array(ST_N * 3), stLen = 0.12;
+  function makeFan() {
+    const g = new THREE.Group();
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2b2f36, metalness: 0.4, roughness: 0.5 });
+    const light = new THREE.MeshStandardMaterial({ color: 0xd8dde3, metalness: 0.6, roughness: 0.35 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.025, 28), dark); base.position.y = 0.0125;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.012, 0.26, 12), light); pole.position.y = 0.15;
+    const head = new THREE.Group(); head.position.y = 0.3;
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.07, 18), dark); motor.rotation.x = Math.PI / 2; motor.position.z = -0.04;
+    const cage = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.005, 8, 40), light);
+    const cage2 = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.003, 6, 28), light);
+    const spokes = new THREE.Group();
+    for (let i = 0; i < 8; i++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.26, 0.003), light); sp.rotation.z = i * Math.PI / 8; spokes.add(sp); }
+    cage.position.z = cage2.position.z = spokes.position.z = 0.03;
+    fanBlades = new THREE.Group();
+    const bladeM = new THREE.MeshStandardMaterial({ color: 0x4aa3df, metalness: 0.1, roughness: 0.4, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+    for (let i = 0; i < 3; i++) {
+      const b = new THREE.Mesh(new THREE.CircleGeometry(0.055, 16, -0.45, 0.9), bladeM);
+      b.position.set(0, 0, 0); b.rotation.z = i * Math.PI * 2 / 3; b.rotation.y = 0.35; fanBlades.add(b);
+    }
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), dark);
+    fanBlades.add(hub); fanBlades.position.z = 0.005;
+    head.add(motor, fanBlades, cage, cage2, spokes);
+    g.add(base, pole, head);
+    g.userData.head = head;
+    return g;
+  }
+  function initWindFx() {
+    fan = makeFan(); fan.visible = false; world.add(fan);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ST_N * 6), 3));
+    streaks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xcfefff, transparent: true, opacity: 0.5, depthWrite: false }));
+    streaks.frustumCulled = false; streaks.visible = false; world.add(streaks);
+    for (let i = 0; i < ST_N; i++) resetStreak(i, true);
+  }
+  function resetStreak(i, anywhere) { // filets d'air qui traversent l'allée, du ventilateur vers l'autre côté
+    const t = anywhere ? Math.random() : 0;
+    const along = rnd(-0.25, 1.1); // autour de la bouteille, côté lanceur
+    const across = (t - 0.5) * 1.1;
+    stPos[i * 3] = -lane.dir.x * along + wind.dir.x * across;
+    stPos[i * 3 + 1] = rnd(0.05, 0.45);
+    stPos[i * 3 + 2] = -lane.dir.z * along + wind.dir.z * across;
+  }
+  function rollWind() {
+    const L = curLevel();
+    wind.level = L.n;
+    if (!L.wind) { wind.w = 0; wind.vec = [0, 0, 0]; if (fan) { fan.visible = false; streaks.visible = false; } renderWind(); return; }
+    wind.w = Math.round((L.wind[0] + Math.random() * (L.wind[1] - L.wind[0])) * 10) / 10;
+    const side = laneV.crossVectors(UP, lane.dir).normalize(); // en travers de l'allée
+    wind.dir.copy(side).applyAxisAngle(UP, (Math.random() < 0.5 ? 0 : Math.PI) + rnd(-1, 1) * (L.spread || 0)).normalize();
+    const acc = wind.w * WIND_K;
+    wind.vec = [wind.dir.x * acc, 0, wind.dir.z * acc];
+    if (fan) {
+      // le ventilateur est posé du côté d'où vient le vent, à hauteur de la bouteille, et souffle en travers
+      const p = laneV.copy(wind.dir).multiplyScalar(-0.55).addScaledVector(lane.dir, -0.12);
+      fan.position.set(p.x, 0, p.z);
+      fan.rotation.set(0, Math.atan2(wind.dir.x, wind.dir.z), 0);
+      fan.visible = true; streaks.visible = true;
+      for (let i = 0; i < ST_N; i++) resetStreak(i, true);
+    }
+    renderWind();
+  }
+  function stepWind(dt, now) {
+    if (wind.level !== curLevel().n && !(sim && !sim.done)) rollWind();
+    if (!fan || !fan.visible) return;
+    fanBlades.rotation.z -= dt * (8 + wind.w * 9);
+    const sp = 0.6 + wind.w * 0.45, arr = streaks.geometry.attributes.position.array;
+    streaks.material.opacity = 0.18 + wind.w * 0.07;
+    for (let i = 0; i < ST_N; i++) {
+      stPos[i * 3] += wind.dir.x * sp * dt; stPos[i * 3 + 2] += wind.dir.z * sp * dt;
+      const across = stPos[i * 3] * wind.dir.x + stPos[i * 3 + 2] * wind.dir.z;
+      if (across > 0.6) resetStreak(i, false);
+      arr[i * 6] = stPos[i * 3]; arr[i * 6 + 1] = stPos[i * 3 + 1]; arr[i * 6 + 2] = stPos[i * 3 + 2];
+      arr[i * 6 + 3] = stPos[i * 3] - wind.dir.x * stLen; arr[i * 6 + 4] = stPos[i * 3 + 1]; arr[i * 6 + 5] = stPos[i * 3 + 2] - wind.dir.z * stLen;
+    }
+    streaks.geometry.attributes.position.needsUpdate = true;
+    if (now - wind.shownAt > 200) { wind.shownAt = now; renderWindArrow(); }
+  }
+  function renderWind() {
+    const on = wind.w > 0 || !!curLevel().wind;
+    $('windPill').classList.toggle('hidden', !on);
+    $('windPill').classList.toggle('strong', wind.w >= 3);
+    $('windVal').textContent = wind.w.toFixed(1).replace('.', ',');
+    renderWindArrow();
+    renderLevelPill();
+  }
+  function renderWindArrow() { // flèche vue depuis le lanceur : vers le haut = le vent pousse vers la bouteille
+    if (!world || !camera || $('windPill').classList.contains('hidden')) return;
+    const f = camFrame(), fh = laneV.set(f.fwd.x, 0, f.fwd.z).normalize();
+    const lat = wind.dir.dot(f.right), dep = wind.dir.dot(fh);
+    $('windArrow').style.transform = 'rotate(' + (Math.atan2(-dep, lat) * 180 / Math.PI).toFixed(0) + 'deg)';
+  }
+  function renderLevelPill() {
+    const L = curLevel(), el = $('levelPill');
+    let who = '';
+    if (mode === 'local' && state) who = state.players[state.turn].name + ' · ';
+    el.textContent = who + 'Niveau ' + L.n + ' · ' + L.label + (mode === 'solo' ? ' ▸' : '');
   }
 
   // ---------- Capsule posée : vol, rebonds, roulade, vacillement ----------
@@ -276,13 +513,14 @@
   // La bouteille tremble quand on tape le verre
   const bw = { t: 9, ax: 0, az: 0 };
   function kickBottle(dx, dz, speed, y) {
-    const l = Math.hypot(dx, dz) || 1, a = Math.min(0.04, speed * 0.006 * clamp(y / Phys.BOTTLE.height, 0.15, 1));
+    const e = 1 - beerFill; // vide, elle est plus légère : elle vacille bien plus
+    const l = Math.hypot(dx, dz) || 1, a = Math.min(0.04 + e * 0.07, speed * (0.006 + e * 0.009) * clamp(y / Phys.BOTTLE.height, 0.15, 1));
     bw.ax = a * dz / l; bw.az = -a * dx / l; bw.t = 0;
   }
   function stepBottle(dt) {
-    if (bw.t > 1.2) { if (bottleGroup.rotation.x || bottleGroup.rotation.z) bottleGroup.rotation.set(0, 0, 0); return false; }
+    if (bw.t > 2) { if (bottleGroup.rotation.x || bottleGroup.rotation.z) bottleGroup.rotation.set(0, 0, 0); return false; }
     bw.t += dt;
-    const f = Math.exp(-5.5 * bw.t) * Math.sin(bw.t * 44);
+    const f = Math.exp(-(5.5 - 2.5 * (1 - beerFill)) * bw.t) * Math.sin(bw.t * (44 - 14 * (1 - beerFill)));
     bottleGroup.rotation.set(bw.ax * f, 0, bw.az * f);
     return true;
   }
@@ -505,7 +743,7 @@
       document.body.style.background = 'radial-gradient(ellipse at 50% 30%,#3a3128,#14110d)';
       const m = cfg().markerM;
       // bouteille à 2 m devant, sol 75 cm sous les yeux
-      anchor.matrix.makeRotationX(0.258).multiply(new THREE.Matrix4().makeTranslation(0, -0.75 / m, -1.95 / m)); // téléphone incliné vers le sol
+      demoAnchor(); // téléphone incliné vers le sol
       anchor.visible = true; tracked = true; lastSeen = 1e12;
       const grid = new THREE.GridHelper(4, 20, 0x8a7356, 0x4a3d2d); world.add(grid);
       const mk = new THREE.Mesh(new THREE.PlaneGeometry(m, m), new THREE.MeshBasicMaterial({ color: 0x222222 }));
@@ -600,7 +838,7 @@
   }
   function shotParams() {
     return {
-      elev: { direct: 12, bounce: -6, curveL: 12, curveR: 12 }[shot] * Math.PI / 180,
+      elev: { direct: 12, bounce: -6, curveL: 12, curveR: 12 }[shot] * Math.PI / 180 + extraElev(),
       curve: shot === 'curveL' ? -3.2 : shot === 'curveR' ? 3.2 : 0,
       lateral: shot === 'curveL' ? -0.13 : shot === 'curveR' ? 0.13 : 0,
     };
@@ -609,7 +847,7 @@
   function updateAim() {
     if (!gauge || !gauge.preview || !anchor.visible) { aimDots.visible = false; return; }
     const sp = shotParams(), tp = throwParams(gaugeValue(), sp.lateral, sp.elev);
-    const ps = new Phys.Sim(tp.pos, tp.vel, { targetUp: false, curve: sp.curve, side: tp.side });
+    const ps = new Phys.Sim(tp.pos, tp.vel, { targetUp: false, curve: sp.curve, side: tp.side, wind: wind.vec });
     const arr = aimDots.geometry.attributes.position.array;
     let n = 0;
     while (n < AIM_N && !ps.done && ps.bounces === 0) {
@@ -626,8 +864,9 @@
     if (!canThrow()) { const w = whyNoThrow(); if (w) toast('Pas encore', w, 1600); return; }
     audio();
     const c = cfg();
+    lateral += sway.ax; elev += sway.ay; // la main tremble : la capsule part là où le viseur tangue
     const tp = throwParams(power, lateral, elev);
-    sim = new Phys.Sim(tp.pos, tp.vel, { hitScale: c.hitScale, slide: c.slide, targetUp: !targetIsDown(), curve: curve || 0, side: tp.side });
+    sim = new Phys.Sim(tp.pos, tp.vel, { hitScale: c.hitScale, slide: c.slide, targetUp: !targetIsDown(), curve: curve || 0, side: tp.side, wind: wind.vec.slice(), fill: beerFill });
     projectile.quaternion.setFromAxisAngle(XA, 0.3);
     projW.set(0, sim.spin, 0).applyQuaternion(projectile.quaternion); // elle part à plat en tournant sur elle-même
     simInfo = { curve: !!curve, bouncesAtHit: 0, bottleAtHit: 0, reported: false };
@@ -657,11 +896,11 @@
         if (e.type === 'floor') { const st = Math.min(1, e.speed / 2.5); sfx.floor(st); burst(e.at, 3 + (st * 4 | 0), 0.5, DUST, 0.5); tumble(8 + st * 14); }
         if (e.type === 'bottle') {
           const st = Math.min(1, e.speed / 6);
-          sfx.glass(st, e.at[1] / Phys.BOTTLE.height); buzz(10 + (st * 20 | 0));
+          sfx.glass(st, e.at[1] / Phys.BOTTLE.height, beerFill); buzz(10 + (st * 20 | 0));
           burst(e.at, 5 + (st * 6 | 0), 0.8 + st, GLASS, 0.2); kickBottle(-e.n[0], -e.n[2], e.speed, e.at[1]); tumble(12 + st * 16);
         }
         if (e.type === 'cap') {
-          simInfo.bouncesAtHit = sim.bounces; simInfo.bottleAtHit = sim.bottleHits; simInfo.kind = e.kind;
+          simInfo.bouncesAtHit = sim.bounces; simInfo.bottleAtHit = e.kind === 'shake' ? 0 : sim.bottleHits; simInfo.kind = e.kind;
           const st = Math.min(1, e.speed / 8);
           if (e.knock) {
             sfx.clink(st); buzz(e.kind === 'pop' ? [20, 20, 20, 20, 70] : [40, 30, 80]);
@@ -669,7 +908,7 @@
             knockTargetCap(sim.impact); holdDown = performance.now() + 2600;
             slowUntil = performance.now() + 220; // court ralenti pour voir partir la capsule
           } else {
-            sfx.graze(st); if (e.kind === 'top') sfx.glass(st * 0.6, 1); buzz(25);
+            sfx.graze(st); if (e.kind === 'top') sfx.glass(st * 0.6, 1, beerFill); buzz(25);
             burst(e.at, 6, 0.8, WHITE, 0.3); flash(e.at, 0.1, WHITE);
             wobbleTargetCap(sim.impact);
           }
@@ -691,7 +930,7 @@
       for (let i = 0; i < 60; i++) { const q = trailPts[Math.min(i, trailPts.length - 1)] || [0, -10, 0]; arr[i * 3] = q[0]; arr[i * 3 + 1] = q[1]; arr[i * 3 + 2] = q[2]; }
       trail.geometry.attributes.position.needsUpdate = true; trail.visible = true;
     } else {
-      if (!flightEnd) flightEnd = performance.now();
+      if (!flightEnd) { flightEnd = performance.now(); rollWind(); } // nouveau vent à chaque lancer
       if (performance.now() - flightEnd > 1200) { projectile.visible = false; trail.visible = false; sim = null; }
     }
   }
@@ -702,7 +941,7 @@
     const figure = result === 'knock' && (info.curve || info.bouncesAtHit > 0 || info.bottleAtHit > 0);
     let figName = '';
     if (figure) figName = info.bouncesAtHit > 0 ? 'Rebond' : info.bottleAtHit > 0 ? 'Carambolage' : 'Effet';
-    const flavor = result === 'knock' ? ({ pop: 'En l\'air ! ', slide: 'Elle glisse… ' }[info.kind] || '')
+    const flavor = result === 'knock' ? ({ pop: 'En l\'air ! ', slide: 'Elle glisse… ', shake: 'La bouteille tremble… ' }[info.kind] || '')
       : result === 'touch' ? (info.kind === 'top' ? 'Sur le dessus… elle tient bon' : 'Effleurée… elle vacille') : '';
     if (mode === 'solo') return soloReport(result, figName, flavor);
     const player = mode === 'local' ? state.turn : me;
@@ -762,7 +1001,7 @@
       let ang = Math.atan2(dxTot, dyTot);                     // angle du geste par rapport à la verticale
       ang = Math.abs(ang) < 0.1 ? 0 : ang - Math.sign(ang) * 0.1; // zone morte : un swipe à peu près droit part droit
       const lateral = Math.max(-0.25, Math.min(0.25, ang * 0.2));
-      launch(power, lateral, 12 * Math.PI / 180, 0);
+      launch(power, lateral, 12 * Math.PI / 180 + extraElev(), 0);
     }
     if (gauge) {
       const pw = gaugeValue();
@@ -799,6 +1038,24 @@
   function renderHint() {
     const w = canThrow() ? '' : whyNoThrow();
     $('hint').textContent = w || (throwMode === 'swipe' ? (demo ? 'Glisse vers le haut, en biais pour viser à gauche ou à droite' : 'Vise avec le viseur, puis glisse vers le haut') : 'Maintiens appuyé, relâche au bon niveau');
+  }
+
+  // ---------- Ivresse : le viseur tangue quand on a bu ----------
+  const sway = { ax: 0, ay: 0, k: 0 };
+  function drunkLevel() { // 0 à 1 : une bière et demie bue = tangage maximum
+    if (mode === 'solo' || !state) return 0;
+    const i = mode === 'local' ? state.turn : me, b = Rules.beerInfo(state, i);
+    const drunk = b ? b.drunk / b.portions : (state.players[i].drinks || 0) / 4;
+    return clamp(drunk / 1.5, 0, 1);
+  }
+  function stepSway(now) {
+    const k = drunkLevel(); sway.k += (k - sway.k) * 0.05;
+    const t = now / 1000, a = sway.k;
+    // mouvement lent et irrégulier (somme de sinus), en radians
+    sway.ax = a * 0.055 * (Math.sin(t * 0.9) * 0.6 + Math.sin(t * 2.3 + 1.3) * 0.3 + Math.sin(t * 5.1 + 0.7) * 0.1);
+    sway.ay = a * 0.035 * (Math.sin(t * 1.1 + 2.1) * 0.6 + Math.sin(t * 2.9 + 0.4) * 0.3 + Math.sin(t * 4.7) * 0.1);
+    const px = window.innerHeight * 0.9; // radians -> pixels à l'écran (à peu près)
+    $('crosshair').style.transform = a > 0.01 ? 'translate(' + (sway.ax * px).toFixed(1) + 'px,' + (-sway.ay * px).toFixed(1) + 'px)' : '';
   }
 
   // ---------- Boucle ----------
@@ -884,6 +1141,15 @@
       if (vis !== tracked) { tracked = vis; distShown = ''; setTrack(vis); renderHint(); }
     }
     if (gauge) $('gaugeFill').style.height = (gaugeValue() * 100).toFixed(1) + '%';
+    updateLane(dt);
+    stepWind(dt, now);
+    beerWant = wantedFill();
+    if (beerFill !== beerWant) { // la bière descend doucement (ou une bouteille neuve arrive)
+      beerFill = beerWant > beerFill + 0.5 ? beerWant : beerFill + (beerWant - beerFill) * (1 - Math.exp(-dt * 2.2));
+      if (Math.abs(beerFill - beerWant) < 0.003) beerFill = beerWant;
+      setBeerLevel(beerFill);
+    }
+    stepSway(now);
     const gdt = now < slowUntil ? dt * 0.35 : dt; // court ralenti au moment où la capsule tombe
     stepSim(gdt);
     const shaking = stepBottle(gdt);
@@ -913,12 +1179,25 @@
   }
   function applyState(ns) {
     const prev = state; state = ns;
+    if (ns.phase === 'over' && ns.rating && ns.seq !== ratedSeq && prev && prev.phase !== 'over') recordRating(ns);
     if (prev && ns.seq !== prev.seq && ns.last && ns.seq !== toastSeq) { toastSeq = ns.seq; announce(ns.last); }
     renderHud();
     if (ns.phase === 'over') setTimeout(showOver, 1800);
     else $('over').classList.add('hidden');
   }
   function isMine(p) { return mode === 'local' ? true : p === me; }
+  // Fin de partie : chaque téléphone enregistre le classement de son joueur (les deux sur un téléphone partagé)
+  function recordRating(ns) {
+    ratedSeq = ns.seq;
+    const who = mode === 'local' ? [0, 1] : [me];
+    ratingNote = who.map((i) => {
+      const b = ns.rating.before[i], a = ns.rating.after[i], won = ns.winner === i, name = ns.players[i].name;
+      Ratings.save(name, a, won);
+      const Lb = Rules.levelForElo(b), La = Rules.levelForElo(a);
+      return { name, b, a, won, Lb, La };
+    });
+    renderRank();
+  }
   function announce(L) {
     const P = state.players;
     if (L.type === 'knock') {
@@ -933,9 +1212,11 @@
       toast('Revanche x' + L.level + ' !', mode === 'local' || isMine(L.player) ? 'À toi de jouer, ' + P[L.player].name : P[L.player].name + ' va tenter sa revanche', 2200);
     } else if (L.type === 'revengeFail') {
       sfx.fail(); buzz([200]);
-      const g = L.drinks > 1 ? L.drinks + ' gorgées' : '1 gorgée';
-      if (mode === 'local' || isMine(L.player)) toast('Revanche ratée ! Bois ' + g + ' 🍺', (mode === 'local' ? P[L.player].name + ' : ' : '') + '-1 point', 3600);
-      else toast(P[L.player].name + ' rate sa revanche', 'Il perd 1 point et boit ' + g + ' 🍺', 3200);
+      const g = L.portions ? L.drinks + '/' + L.portions + ' de ' + (isMine(L.player) && mode !== 'local' ? 'ta' : 'sa') + ' bière' : (L.drinks > 1 ? L.drinks + ' gorgées' : '1 gorgée');
+      const extra = L.finished ? ' · bière finie, partie perdue !' : L.newBottle ? ' · bière finie, ouvre la ' + (L.newBottle === 2 ? '2e' : L.newBottle + 'e') : '';
+      if (mode === 'local') toast(P[L.player].name + ' rate sa revanche ! Il boit ' + g + ' 🍺', '-1 point' + extra, 3600);
+      else if (isMine(L.player)) toast('Revanche ratée ! Bois ' + g + ' 🍺', '-1 point' + extra, 3600);
+      else toast(P[L.player].name + ' rate sa revanche', 'Il perd 1 point et boit ' + g + ' 🍺' + extra, 3200);
     } else if (L.type === 'touch' || L.type === 'miss') {
       const txt = L.type === 'touch' ? ((isMine(L.player) && pendingFlavor) || 'Effleurée…') + ' Ça compte pas' : 'Raté';
       pendingFlavor = '';
@@ -952,6 +1233,9 @@
       $('pl1').querySelector('.sc').textContent = solo.best;
       $('pl1').querySelector('.dk').textContent = 'série : ' + solo.streak;
       $('turnLabel').textContent = 'Entraînement';
+      $('pl0').querySelector('.el').textContent = Ratings.get(cfg().name) + ' · niv. ' + Rules.levelForElo(Ratings.get(cfg().name)).n;
+      $('pl1').querySelector('.el').textContent = '';
+      renderLevelPill();
       $('levelBadge').classList.add('hidden');
       $('btnReplace').classList.add('hidden');
       renderHint();
@@ -962,7 +1246,9 @@
       const el = $('pl' + i), P = state.players[i];
       el.querySelector('.nm').textContent = P.name + ((mode === 'host' || mode === 'guest') && i === me ? ' (toi)' : '');
       el.querySelector('.sc').textContent = P.score;
-      el.querySelector('.dk').textContent = P.drinks ? '🍺 ' + P.drinks : '';
+      const bi = Rules.beerInfo(state, i);
+      el.querySelector('.dk').textContent = bi ? '🍺 ' + bi.left + '/' + bi.portions + (bi.beers > 1 ? ' · bière ' + bi.bottle + '/' + bi.beers : '') : (P.drinks ? '🍺 ' + P.drinks : '');
+      el.querySelector('.el').textContent = (P.elo || Rules.ELO_START) + ' · niv. ' + Rules.levelForElo(P.elo).n;
       el.classList.toggle('active', state.turn === i && state.phase !== 'over');
     });
     let lbl;
@@ -979,13 +1265,35 @@
     const canReplace = state.phase === 'replace' && (mode === 'local' || state.turn === me);
     $('btnReplace').classList.toggle('hidden', !canReplace);
     $('btnReplace').textContent = mode === 'local' ? state.players[state.turn].name + ' remet sa capsule' : 'J\'ai remis ma capsule';
+    renderLevelPill();
     renderHint();
   }
   function showOver() {
     if (!state || state.phase !== 'over') return;
     const w = state.players[state.winner], l = state.players[1 - state.winner];
     $('overTitle').textContent = (mode === 'host' || mode === 'guest') ? (state.winner === me ? 'Victoire !' : 'Défaite…') : w.name + ' gagne !';
-    $('overText').textContent = w.name + ' ' + w.score + ' – ' + l.score + ' ' + l.name + '. Gorgées : ' + state.players[0].name + ' ' + state.players[0].drinks + ', ' + state.players[1].name + ' ' + state.players[1].drinks + '.';
+    const drank = (i) => { const b = Rules.beerInfo(state, i); return b ? (b.drunk / b.portions).toFixed(b.drunk % b.portions ? 1 : 0).replace('.', ',') + ' bière' + (b.drunk / b.portions > 1 ? 's' : '') : state.players[i].drinks + ' gorgée' + (state.players[i].drinks > 1 ? 's' : ''); };
+    $('overText').textContent = (state.endReason === 'beer' ? l.name + ' a fini ses bières. ' : '') + w.name + ' ' + w.score + ' – ' + l.score + ' ' + l.name + '. Bu : ' + state.players[0].name + ' ' + drank(0) + ', ' + state.players[1].name + ' ' + drank(1) + '.';
+    const box = $('overRating'); box.innerHTML = '';
+    (ratingNote || []).forEach((r) => {
+      const d = document.createElement('div'), d1 = r.a - r.b;
+      const head = document.createElement('div');
+      head.appendChild(document.createTextNode((mode === 'local' ? r.name + ' : ' : 'Classement : ') + r.b + ' → '));
+      const b = document.createElement('b'); b.textContent = r.a; head.appendChild(b);
+      const sp = document.createElement('span'); sp.className = d1 >= 0 ? 'up' : 'down'; sp.textContent = ' (' + (d1 >= 0 ? '+' : '') + d1 + ')'; head.appendChild(sp);
+      d.appendChild(head);
+      if (r.La.n !== r.Lb.n) {
+        const lv = document.createElement('div'); lv.className = r.La.n > r.Lb.n ? 'up' : 'down';
+        lv.textContent = r.La.n > r.Lb.n ? 'Niveau ' + r.La.n + ' atteint : ' + r.La.label.toLowerCase() + ' !' : 'Retour au niveau ' + r.La.n + ' (' + r.La.label.toLowerCase() + ')';
+        d.appendChild(lv);
+      } else {
+        const N = nextLevel(r.La), lv = document.createElement('div');
+        lv.textContent = 'Niveau ' + r.La.n + (N ? ' · niveau ' + N.n + ' à ' + N.elo : ' · niveau maximum');
+        d.appendChild(lv);
+      }
+      box.appendChild(d);
+    });
+    box.classList.toggle('hidden', !(ratingNote && ratingNote.length));
     $('over').classList.remove('hidden');
   }
 
@@ -1059,7 +1367,7 @@
     if (!m || typeof m !== 'object') return;
     if (m.t === 'hello') {
       const back = state.players[1].name !== 'En attente…';
-      const ns = Rules.reduce(state, { kind: 'rename', player: 1, name: String(m.name || 'Joueur 2') });
+      const ns = Rules.reduce(state, { kind: 'rename', player: 1, name: String(m.name || 'Joueur 2'), elo: m.elo });
       toastSeq = ns.seq; applyState(ns); send({ t: 'state', s: state });
       if (back) toast(state.players[1].name + ' est de retour', 'La partie reprend', 2000);
       else toast(state.players[1].name + ' a rejoint !', 'À ' + state.players[state.turn].name + ' de commencer', 2500);
@@ -1077,7 +1385,7 @@
   }
   function connectToHost() {
     const c = conn = peer.connect(PREFIX + joinedCode, { reliable: true });
-    c.on('open', () => { if (conn !== c) return; lastRx = performance.now(); send({ t: 'hello', name: cfg().name }); });
+    c.on('open', () => { if (conn !== c) return; lastRx = performance.now(); send({ t: 'hello', name: cfg().name, elo: Ratings.get(cfg().name) }); });
     c.on('data', (m) => {
       if (conn !== c || !m || typeof m !== 'object') return;
       lastRx = performance.now();
@@ -1120,16 +1428,39 @@
     startAR();
     renderHud();
   }
-  function begin(m) {
+  // Avant une vraie partie (pas l'entraînement) : bière en combien de fois, combien de bières, score
+  let pendingMode = null;
+  function renderSetup() {
+    [['setPortions', setup.portions], ['setBeers', setup.beers], ['setTarget', setup.target]].forEach(([id, v]) => {
+      [...$(id).children].forEach((b) => b.classList.toggle('on', +b.dataset.v === v));
+    });
+    const part = { 3: 'un tiers', 4: 'un quart', 5: 'un cinquième' }[setup.portions];
+    $('setupSummary').textContent = 'Revanche ratée : ' + part + ' de bière, ' + (setup.portions === 4 ? 'la moitié' : 'deux ' + { 3: 'tiers', 5: 'cinquièmes' }[setup.portions]) + ' si c\'était une revanche de revanche. '
+      + setup.beers + ' bière' + (setup.beers > 1 ? 's' : '') + ' chacun, premier à ' + setup.target + ' points.';
+  }
+  [['setPortions', 'portions'], ['setBeers', 'beers'], ['setTarget', 'target']].forEach(([id, k]) => {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      setup[k] = +b.dataset.v; store.set(k, String(setup[k])); renderSetup();
+    });
+  });
+  function askSetup(m) { pendingMode = m; $('name2Row').classList.toggle('hidden', m !== 'local'); renderSetup(); show('setup'); }
+  $('setupGo').addEventListener('click', () => { const m = pendingMode; pendingMode = null; begin(m, true); });
+  $('setupBack').addEventListener('click', () => { pendingMode = null; show('home'); });
+
+  function begin(m, configured) {
+    if ((m === 'host' || m === 'local') && !configured) { askSetup(m); return; }
     if (noMarker.checked) demo = true; // décor virtuel, sans caméra ni marqueur
     audio(); startGyro();
     store.set('name', els.name.value);
+    store.set('name2', els.name2.value);
     mode = m; me = m === 'guest' ? 1 : 0;
     const c = cfg();
-    if (m === 'solo') { solo = { hits: 0, throws: 0, streak: 0, best: 0, capDown: false }; }
+    if (m === 'solo') { solo = { hits: 0, throws: 0, streak: 0, best: 0, capDown: false }; soloLevel = Rules.levelForElo(Ratings.get(c.name)).n - 1; }
     else if (m !== 'guest') {
-      state = Rules.newGame([c.name, m === 'local' ? 'Joueur 2' : 'En attente…'], c.target);
-      if (m === 'local' && c.name === 'Joueur 2') state.players[0].name = 'Joueur 1';
+      let n1 = c.name, n2 = m === 'local' ? c.name2 : 'En attente…';
+      if (m === 'local' && rkey(n1) === rkey(n2)) { n1 = 'Joueur 1'; n2 = 'Joueur 2'; }
+      state = Rules.newGame([n1, n2], c.target, [Ratings.get(n1), m === 'local' ? Ratings.get(n2) : Rules.ELO_START], { portions: setup.portions, beers: setup.beers });
       toastSeq = state.seq;
     }
     if (m === 'host') host();
@@ -1159,6 +1490,14 @@
     act({ kind: 'restart' });
   }
   $('mRestart').addEventListener('click', restart);
+  $('levelPill').addEventListener('click', () => {
+    if (mode !== 'solo') { const L = curLevel(); toast('Niveau ' + L.n, L.label + (L.wind ? ' · le vent change à chaque lancer' : ''), 1800); return; }
+    if (sim && !sim.done) return;
+    soloLevel = (soloLevel + 1) % LV.length;
+    const L = LV[soloLevel];
+    toast('Niveau ' + L.n, L.label + (L.wind ? ' · vent ' + fmt1(L.wind[0]) + ' à ' + fmt1(L.wind[1]) : ''), 1600);
+    renderHud();
+  });
   function renderMenu() {
     $('mSound').textContent = muted ? 'Son et vibrations : coupés' : 'Son et vibrations : activés';
     $('mGyro').textContent = gyroOn ? 'Stabilisation gyroscope : activée' : 'Stabilisation gyroscope : coupée';
@@ -1169,10 +1508,11 @@
   $('btnMenu').addEventListener('click', renderMenu);
   $('overRestart').addEventListener('click', restart);
 
+  renderRank();
   const jc = (qs.get('join') || '').toUpperCase();
   if (/^[A-Z]{4}$/.test(jc)) { $('joinCode').value = jc; if (!els.name.value) els.name.focus(); } // lien d'invitation
 
-  if (qs.get('demo')) { demo = true; if (qs.get('demo') !== 'net') setTimeout(() => begin(qs.get('demo') === 'local' ? 'local' : 'solo'), 50); }
+  if (qs.get('demo')) { demo = true; if (qs.get('demo') !== 'net') setTimeout(() => begin(qs.get('demo') === 'local' ? 'local' : 'solo', true), 50); }
 
   // Accès de test (console / tests automatisés)
   window.__caps = {
@@ -1184,6 +1524,8 @@
       const oP = new THREE.Vector3(), oQ = new THREE.Quaternion();
       gyroCarry(new THREE.Vector3().fromArray(p), new THREE.Quaternion(), r0, r1, oP, oQ); return oP.toArray();
     },
+    get wind() { return { w: wind.w, vec: wind.vec.slice(), dir: wind.dir.toArray() }; }, get lane() { return { back: lane.back, dir: lane.dir.toArray() }; },
+    get level() { return curLevel().n; }, get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
     get capMode() { return capAnim.mode; }, get capPos() { return targetCap.position.toArray(); }, get impact() { return sim && sim.impact; },
     camFrame: () => { const f = camFrame(); return { pos: f.pos.toArray(), fwd: f.fwd.toArray(), up: f.up.toArray(), right: f.right.toArray() }; },
   };

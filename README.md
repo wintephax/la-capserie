@@ -42,3 +42,11 @@ puis http://localhost:8000 (la caméra marche sur localhost). Pour un téléphon
 - Effets : étincelles, onde de choc, court ralenti, bouteille qui tremble, sons et vibrations selon la force du choc.
 - Difficulté : zone de contact aplatie comme une vraie capsule. En Normal, environ un tiers de lancers gagnants en moins qu'avant (mesuré par simulation). Le tir « Rebond », presque impossible avant, devient jouable mais reste un pari.
 - Sans marqueur : case « Jouer sans marqueur » sur l'accueil, valable pour toutes les parties.
+
+## Version 4 (décembre 2026) : niveaux, vent, classement et bière
+- **Classement** façon échecs, à pas fixe : partie gagnée +8, partie perdue -9, départ à 1000. Gardé sur chaque téléphone, par pseudo (`localStorage`), affiché sur l'accueil, en jeu et en fin de partie. Pas de serveur : changer de téléphone ou vider le navigateur repart de 1000.
+- **Niveaux** selon le classement (`LEVELS` dans `js/rules.js`) : niveau 1 à la distance de base, niveaux 2, 3 et 4 (dès 1040, 1080, 1120) la bouteille visée recule de 40 cm, 80 cm puis 1,20 m. Niveaux 5 et 6 (dès 1160 et 1200) : un ventilateur en plus. Chacun joue à son niveau. En entraînement, toucher l'étiquette du niveau pour les essayer tous.
+- **Vent** façon Paper Toss : direction et force (0 à 5) changent à chaque lancer, flèche en haut de l'écran, ventilateur et filets d'air dans la scène. Poussée = force × 0,6 m/s² (`WIND_K` dans `js/app.js`), appliquée tant que la capsule vole.
+- **Bière** : avant une partie (pas en entraînement), on choisit en combien de fois on finit sa bière (3, 4 ou 5), le nombre de bières et le score. Revanche ratée = une part (le double en revanche de revanche). La bouteille visée se vide à l'écran. Celui qui finit toutes ses bières perd.
+- Bouteille vide : son plus clair, elle vacille plus, et un gros choc dans le haut du verre peut faire tomber la capsule (aléatoire, `SHAKE_Y`/`SHAKE_V` dans `js/physics.js`).
+- Plus on a bu, plus le viseur tangue, et la capsule part là où il tangue.
