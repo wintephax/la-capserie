@@ -50,3 +50,4 @@ puis http://localhost:8000 (la caméra marche sur localhost). Pour un téléphon
 - **Bière** : avant une partie (pas en entraînement), on choisit en combien de fois on finit sa bière (3, 4 ou 5), le nombre de bières et le score. Revanche ratée = une part (le double en revanche de revanche). La bouteille visée se vide à l'écran. Celui qui finit toutes ses bières perd.
 - Bouteille vide : son plus clair, elle vacille plus, et un gros choc dans le haut du verre peut faire tomber la capsule (aléatoire, `SHAKE_Y`/`SHAKE_V` dans `js/physics.js`).
 - Plus on a bu, plus le viseur tangue, et la capsule part là où il tangue.
+- **Ta bouteille** (parties à deux téléphones) : petite vue en bas à gauche avec ta bouteille, ta bière et ta capsule. Le téléphone qui lance enregistre le vol et l'envoie (message `replay`), l'autre le rejoue un peu ralenti : on voit la capsule arriver, toucher, et sa capsule tomber.
