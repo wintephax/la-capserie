@@ -1527,15 +1527,21 @@
   // Chacun peut montrer sa tête (caméra avant) à l'autre, pour vérifier qu'il boit bien.
   // Seulement sans marqueur : avec le marqueur, la caméra arrière filme déjà le marqueur et la plupart
   // des téléphones ne peuvent pas filmer avec les deux caméras en même temps.
-  let camOn = store.get('shareCam', '1') === '1', camStream = null, camCall = null, remoteCall = null;
+  let camOn = store.get('shareCam', '1') === '1', camStream = null, camCall = null, remoteCall = null, camReq = 0, camPending = false;
   const camCan = () => (mode === 'host' || mode === 'guest') && demo;
   function startCam() {
-    if (!camCan() || !camOn || camStream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    if (!camCan() || !camOn || camStream || camPending || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    const req = ++camReq; camPending = true; // une seule demande à la fois ; une demande annulée entre-temps est refermée
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15, max: 20 } }, audio: false })
-      .then((s) => { if (!camOn) { s.getTracks().forEach((t) => t.stop()); return; } camStream = s; callPeer(); renderMenu(); })
-      .catch(() => { toast('Caméra indisponible', 'Ton pote ne te verra pas (autorise la caméra pour qu\'il te voie boire)', 3500); });
+      .then((s) => {
+        if (req === camReq) camPending = false;
+        if (!camOn || req !== camReq || camStream) { s.getTracks().forEach((t) => t.stop()); return; }
+        camStream = s; callPeer(); renderMenu();
+      })
+      .catch(() => { if (req === camReq) { camPending = false; toast('Caméra indisponible', 'Ton pote ne te verra pas (autorise la caméra pour qu\'il te voie boire)', 3500); } });
   }
   function stopCam() {
+    camReq++; camPending = false; // annule une demande de caméra encore en cours
     if (camStream) camStream.getTracks().forEach((t) => t.stop());
     camStream = null;
     try { if (camCall) camCall.close(); } catch (e) {}
