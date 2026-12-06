@@ -294,8 +294,8 @@
     cv.style.position = 'absolute'; cv.style.top = '0'; cv.style.left = '0'; cv.style.zIndex = '1';
     document.body.appendChild(cv);
     scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xfff4e0, 0x403020, 0.75));
-    const dl = new THREE.DirectionalLight(0xffffff, 0.7); dl.position.set(0.5, 2, 1); scene.add(dl);
+    hemiLight = new THREE.HemisphereLight(0xfff4e0, 0x403020, 0.75); scene.add(hemiLight);
+    const dl = dirLight = new THREE.DirectionalLight(0xffffff, 0.7); dl.position.set(0.5, 2, 1); scene.add(dl);
 
     markerRoot = new THREE.Group(); markerRoot.visible = false; scene.add(markerRoot); // invisible tant que le marqueur n'est pas vu
     anchor = new THREE.Group(); anchor.matrixAutoUpdate = false; anchor.visible = false; scene.add(anchor);
@@ -346,6 +346,28 @@
     }
     resetTargetCap();
   }
+
+  // ---------- Décors (sans marqueur) ----------
+  const Decor = window.CapsDecor;
+  let decorId = store.get('decor', 'bar'), decorGroup = null, coasterMesh = null, hemiLight = null, dirLight = null;
+  if (!Decor.LIST.some((d) => d.id === decorId)) decorId = 'bar';
+  function applyDecor(id) {
+    decorId = id; store.set('decor', id);
+    if (!demo || !scene) return;
+    if (decorGroup) units.remove(decorGroup);
+    if (coasterMesh) { world.remove(coasterMesh); coasterMesh = null; }
+    const d = Decor.build(id, THREE), m = cfg().markerM;
+    decorGroup = d.group; units.add(decorGroup); // fixe dans la pièce : seule la bouteille recule
+    // les distances des lampes et du brouillard sont en unités de la scène (taille du marqueur), pas en mètres
+    decorGroup.traverse((o) => { if (o.isPointLight) o.distance /= m; });
+    scene.background = d.bg || null;
+    scene.fog = d.fog ? new THREE.Fog(d.fog[0], d.fog[1] / m, d.fog[2] / m) : null;
+    hemiLight.color.set(d.hemi[0]); hemiLight.groundColor.set(d.hemi[1]); hemiLight.intensity = d.hemi[2];
+    dirLight.intensity = d.dir;
+    if (d.coaster) { coasterMesh = Decor.coaster(THREE); world.add(coasterMesh); }
+    document.body.style.background = d.bg ? '#000' : 'radial-gradient(ellipse at 50% 30%,#3a3128,#14110d)';
+  }
+  function decorName(id) { const d = Decor.LIST.find((x) => x.id === id); return d ? d.name : id; }
 
   // ---------- Niveaux : recul de la bouteille ----------
   // Le repère du jeu (bouteille à l'origine) est décalé derrière le marqueur, dans l'axe joueur → marqueur.
@@ -749,9 +771,7 @@
       // bouteille à 2 m devant, sol 75 cm sous les yeux
       demoAnchor(); // téléphone incliné vers le sol
       anchor.visible = true; tracked = true; lastSeen = 1e12;
-      const grid = new THREE.GridHelper(4, 20, 0x8a7356, 0x4a3d2d); world.add(grid);
-      const mk = new THREE.Mesh(new THREE.PlaneGeometry(m, m), new THREE.MeshBasicMaterial({ color: 0x222222 }));
-      mk.rotation.x = -Math.PI / 2; mk.position.y = 0.0005; world.add(mk);
+      applyDecor(decorId);
       setTrack(true, 'Sans marqueur');
     } else {
       camera = new THREE.Camera(); scene.add(camera);
@@ -1696,10 +1716,22 @@
     $('mSound').textContent = muted ? 'Son et vibrations : coupés' : 'Son et vibrations : activés';
     $('mGyro').textContent = gyroOn ? 'Stabilisation gyroscope : activée' : 'Stabilisation gyroscope : coupée';
     $('mGyro').classList.toggle('hidden', demo);
+    $('mDecor').textContent = 'Décor : ' + decorName(decorId);
+    $('mDecor').classList.toggle('hidden', !demo);
   }
   $('mSound').addEventListener('click', () => { muted = !muted; store.set('muted', muted ? '1' : '0'); renderMenu(); if (!muted) sfx.clink(); });
   $('mGyro').addEventListener('click', () => { gyroOn = !gyroOn; store.set('gyro', gyroOn ? '1' : '0'); if (gyroOn) startGyro(); else stopGyro(); renderMenu(); });
   $('btnMenu').addEventListener('click', renderMenu);
+  $('mDecor').addEventListener('click', () => {
+    const L = Decor.LIST, i = L.findIndex((d) => d.id === decorId);
+    applyDecor(L[(i + 1) % L.length].id); $('decor').value = decorId; renderMenu();
+  });
+  // choix du décor sur l'accueil
+  Decor.LIST.forEach((d) => { const o = document.createElement('option'); o.value = d.id; o.textContent = d.name; $('decor').appendChild(o); });
+  $('decor').value = decorId;
+  $('decor').addEventListener('change', () => applyDecor($('decor').value));
+  const showDecorRow = () => $('decorRow').classList.toggle('hidden', !noMarker.checked);
+  noMarker.addEventListener('change', showDecorRow); showDecorRow();
   $('overRestart').addEventListener('click', restart);
 
   renderRank();
@@ -1719,7 +1751,7 @@
       gyroCarry(new THREE.Vector3().fromArray(p), new THREE.Quaternion(), r0, r1, oP, oQ); return oP.toArray();
     },
     get wind() { return { w: wind.w, vec: wind.vec.slice(), dir: wind.dir.toArray() }; }, get lane() { return { back: lane.back, dir: lane.dir.toArray() }; },
-    get level() { return curLevel().n; }, get crosshair() { const c = $('crosshair'); return { flying: c.classList.contains('flying'), tf: c.style.transform }; }, get home() { return { on: home.on, rep: !!home.rep, capMode: home.capMode, fill: home.fill }; }, playReplay: (m) => playReplay(m), get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
+    get level() { return curLevel().n; }, applyDecor: (id) => applyDecor(id), get crosshair() { const c = $('crosshair'); return { flying: c.classList.contains('flying'), tf: c.style.transform }; }, get home() { return { on: home.on, rep: !!home.rep, capMode: home.capMode, fill: home.fill }; }, playReplay: (m) => playReplay(m), get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
     get capMode() { return capAnim.mode; }, get capPos() { return targetCap.position.toArray(); }, get impact() { return sim && sim.impact; },
     camFrame: () => { const f = camFrame(); return { pos: f.pos.toArray(), fwd: f.fwd.toArray(), up: f.up.toArray(), right: f.right.toArray() }; },
   };
