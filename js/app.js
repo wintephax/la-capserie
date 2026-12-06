@@ -907,7 +907,7 @@
     trailPts = [];
     projectile.visible = true;
     flightEnd = 0;
-    sfx.whoosh(); buzz(15);
+    buzz(15); // pas de son au lancer : on n'entend que les chocs
     if (mode === 'host' || mode === 'guest') send({ t: 'fx', kind: 'throw', player: me });
   }
 
@@ -1523,6 +1523,51 @@
     act({ kind: 'replace', player });
   });
 
+  // ---------- Caméra de l'adversaire (parties à deux téléphones) ----------
+  // Chacun peut montrer sa tête (caméra avant) à l'autre, pour vérifier qu'il boit bien.
+  // Seulement sans marqueur : avec le marqueur, la caméra arrière filme déjà le marqueur et la plupart
+  // des téléphones ne peuvent pas filmer avec les deux caméras en même temps.
+  let camOn = store.get('shareCam', '1') === '1', camStream = null, camCall = null, remoteCall = null;
+  const camCan = () => (mode === 'host' || mode === 'guest') && demo;
+  function startCam() {
+    if (!camCan() || !camOn || camStream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15, max: 20 } }, audio: false })
+      .then((s) => { if (!camOn) { s.getTracks().forEach((t) => t.stop()); return; } camStream = s; callPeer(); renderMenu(); })
+      .catch(() => { toast('Caméra indisponible', 'Ton pote ne te verra pas (autorise la caméra pour qu\'il te voie boire)', 3500); });
+  }
+  function stopCam() {
+    if (camStream) camStream.getTracks().forEach((t) => t.stop());
+    camStream = null;
+    try { if (camCall) camCall.close(); } catch (e) {}
+    camCall = null;
+    send({ t: 'cam', on: false });
+  }
+  function callPeer() {
+    if (!camStream || !peer || peer.destroyed || !conn || !conn.open) return;
+    const id = mode === 'host' ? conn.peer : PREFIX + joinedCode;
+    try { if (camCall) camCall.close(); } catch (e) {}
+    try { camCall = peer.call(id, camStream); } catch (e) { camCall = null; }
+  }
+  function answerCall(c) {
+    try { if (remoteCall && remoteCall !== c) remoteCall.close(); } catch (e) {}
+    remoteCall = c;
+    c.answer(); // on reçoit seulement : notre caméra part dans notre propre appel
+    c.on('stream', (st) => showRemoteCam(st));
+    c.on('close', () => { if (remoteCall === c) hideRemoteCam(); });
+    c.on('error', () => { if (remoteCall === c) hideRemoteCam(); });
+  }
+  function showRemoteCam(st) {
+    const v = $('camView');
+    v.srcObject = st; v.muted = true;
+    const p = v.play(); if (p && p.catch) p.catch(() => {});
+    $('camName').textContent = state ? state.players[1 - me].name : '';
+    $('camBox').classList.remove('hidden');
+  }
+  function hideRemoteCam() {
+    $('camBox').classList.add('hidden');
+    try { $('camView').srcObject = null; } catch (e) {}
+  }
+
   // ---------- Réseau (PeerJS) ----------
   const PREFIX = 'lacapserie-v1-';
   // serveur de mise en relation : PeerJS public par défaut, surchargeable pour les tests (?peerhost=…&peerport=…)
@@ -1573,12 +1618,13 @@
       setNet('Réseau : ' + (err.type || 'erreur'), false);
     });
     peer.on('disconnected', () => { setTimeout(() => { try { if (peer && !peer.destroyed && peer.disconnected) peer.reconnect(); } catch (e) {} }, 3000); });
+    peer.on('call', answerCall);
     peer.on('connection', (c) => {
       const stale = conn && (!conn.open || performance.now() - lastRx > 5000);
       if (conn && !stale) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 500); }); return; }
       if (conn) { const old = conn; conn = null; try { old.close(); } catch (e) {} } // ancienne liaison morte : le pote revient
       conn = c;
-      c.on('open', () => { if (conn !== c) return; lastRx = performance.now(); setNet('Code ' + roomCode + ' · connecté', true); send({ t: 'state', s: state }); });
+      c.on('open', () => { if (conn !== c) return; lastRx = performance.now(); setNet('Code ' + roomCode + ' · connecté', true); send({ t: 'state', s: state }); callPeer(); });
       c.on('data', (m) => { if (conn !== c) return; lastRx = performance.now(); onHostData(m); });
       c.on('close', () => { if (conn !== c) return; setNet('Code ' + roomCode + ' · ton pote est parti', false); conn = null; });
     });
@@ -1599,6 +1645,8 @@
       const before = state;
       act({ kind: a.kind, player: a.player, result: a.result, figure: !!a.figure });
       if (state === before) send({ t: 'state', s: state }); // action refusée : on renvoie l'état pour resynchroniser
+    } else if (m.t === 'cam') {
+      if (!m.on) hideRemoteCam();
     } else if (m.t === 'replay') {
       playReplay(m);
     } else if (m.t === 'fx' && m.kind === 'throw') {
@@ -1607,7 +1655,7 @@
   }
   function connectToHost() {
     const c = conn = peer.connect(PREFIX + joinedCode, { reliable: true });
-    c.on('open', () => { if (conn !== c) return; lastRx = performance.now(); send({ t: 'hello', name: cfg().name, elo: Ratings.get(cfg().name) }); });
+    c.on('open', () => { if (conn !== c) return; lastRx = performance.now(); send({ t: 'hello', name: cfg().name, elo: Ratings.get(cfg().name) }); callPeer(); });
     c.on('data', (m) => {
       if (conn !== c || !m || typeof m !== 'object') return;
       lastRx = performance.now();
@@ -1619,10 +1667,12 @@
       }
       if (m.t === 'fx' && m.kind === 'throw' && state) toast(state.players[0].name + ' lance…', '', 900);
       if (m.t === 'replay' && state) playReplay(m);
+      if (m.t === 'cam' && !m.on) hideRemoteCam();
     });
     c.on('close', () => { if (conn !== c) return; setNet('Partie ' + joinedCode + ' · déconnecté, reconnexion…', false); });
   }
   function wireGuestPeer() {
+    peer.on('call', answerCall);
     peer.on('open', connectToHost);
     peer.on('disconnected', () => { setTimeout(() => { try { if (peer && !peer.destroyed && peer.disconnected) peer.reconnect(); } catch (e) {} }, 3000); });
     peer.on('error', (err) => {
@@ -1649,7 +1699,7 @@
     document.body.classList.add('playing');
     keepAwake();
     startAR();
-    if (mode === 'host' || mode === 'guest') initHome();
+    if (mode === 'host' || mode === 'guest') { initHome(); startCam(); }
     renderHud();
   }
   // Avant une vraie partie (pas l'entraînement) : bière en combien de fois, combien de bières, score
@@ -1726,12 +1776,20 @@
     $('mSound').textContent = muted ? 'Son et vibrations : coupés' : 'Son et vibrations : activés';
     $('mGyro').textContent = gyroOn ? 'Stabilisation gyroscope : activée' : 'Stabilisation gyroscope : coupée';
     $('mGyro').classList.toggle('hidden', demo);
+    $('mCam').classList.toggle('hidden', !(mode === 'host' || mode === 'guest'));
+    $('mCam').textContent = !demo ? 'Ta caméra : seulement en jouant sans marqueur' : camOn ? 'Ta caméra : montrée à ton pote' : 'Ta caméra : cachée';
+    $('mCam').disabled = !demo;
     $('mDecor').textContent = 'Décor : ' + decorName(decorId);
     $('mDecor').classList.toggle('hidden', !demo);
   }
   $('mSound').addEventListener('click', () => { muted = !muted; store.set('muted', muted ? '1' : '0'); renderMenu(); if (!muted) sfx.clink(); });
   $('mGyro').addEventListener('click', () => { gyroOn = !gyroOn; store.set('gyro', gyroOn ? '1' : '0'); if (gyroOn) startGyro(); else stopGyro(); renderMenu(); });
   $('btnMenu').addEventListener('click', renderMenu);
+  $('mCam').addEventListener('click', () => {
+    camOn = !camOn; store.set('shareCam', camOn ? '1' : '0');
+    if (camOn) startCam(); else stopCam();
+    renderMenu();
+  });
   $('mDecor').addEventListener('click', () => {
     const L = Decor.LIST, i = L.findIndex((d) => d.id === decorId);
     applyDecor(L[(i + 1) % L.length].id); $('decor').value = decorId; renderMenu();
@@ -1761,7 +1819,7 @@
       gyroCarry(new THREE.Vector3().fromArray(p), new THREE.Quaternion(), r0, r1, oP, oQ); return oP.toArray();
     },
     get wind() { return { w: wind.w, vec: wind.vec.slice(), dir: wind.dir.toArray() }; }, get lane() { return { back: lane.back, dir: lane.dir.toArray() }; },
-    get level() { return curLevel().n; }, applyDecor: (id) => applyDecor(id), get crosshair() { const c = $('crosshair'); return { flying: c.classList.contains('flying'), tf: c.style.transform }; }, get home() { return { on: home.on, rep: !!home.rep, capMode: home.capMode, fill: home.fill }; }, playReplay: (m) => playReplay(m), get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
+    get level() { return curLevel().n; }, showRemoteCam: (s) => showRemoteCam(s), get cam() { return { on: camOn, stream: !!camStream, call: !!camCall, box: !$('camBox').classList.contains('hidden') }; }, applyDecor: (id) => applyDecor(id), get crosshair() { const c = $('crosshair'); return { flying: c.classList.contains('flying'), tf: c.style.transform }; }, get home() { return { on: home.on, rep: !!home.rep, capMode: home.capMode, fill: home.fill }; }, playReplay: (m) => playReplay(m), get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
     get capMode() { return capAnim.mode; }, get capPos() { return targetCap.position.toArray(); }, get impact() { return sim && sim.impact; },
     camFrame: () => { const f = camFrame(); return { pos: f.pos.toArray(), fwd: f.fwd.toArray(), up: f.up.toArray(), right: f.right.toArray() }; },
   };

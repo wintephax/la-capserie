@@ -102,6 +102,7 @@
       <li>La bouteille de l'autre se vide à l'écran. Vide, elle sonne plus clair, vacille plus, et un gros choc dans le haut du verre peut faire tomber la capsule (c'est assez aléatoire).</li>
       <li>Le viseur bouge toujours un tout petit peu : lance quand il passe sur la capsule. Plus on a bu, plus il bouge. Il disparaît pendant le lancer pour qu'on voie bien la capsule.</li>
       <li>Celui qui finit toutes ses bières a perdu.</li>
+      <li>À deux téléphones sans marqueur, chacun voit l'autre en caméra en haut à droite : pas moyen de tricher sur les gorgées. On peut couper sa caméra dans le menu ☰.</li>
       <li>Le choc dépend de l'endroit touché : de face la capsule part droit, de biais elle part sur le côté, par en dessous elle saute. Frôlée ou tapée à plat sur le dessus, elle vacille mais tient bon, et ça ne compte pas.</li>
       <li>Premier à 10 points (on choisit avant la partie : 5, 10, 15 ou 20).</li>
     </ul>
@@ -170,6 +171,7 @@
     <span id="windPill" class="pill wind hidden"><span id="windArrow" class="arrow">➜</span><b id="windVal">0,0</b></span>
   </div>
   <div id="crosshair"></div>
+  <div id="camBox" class="hidden"><video id="camView" playsinline autoplay muted></video><span id="camName"></span></div>
   <div id="homeBox" class="hidden"><canvas id="homeView"></canvas><span>Ta bouteille</span></div>
   <div id="toast" class="hidden"></div>
   <div id="gaugeWrap" class="hidden"><div id="gaugeFill"></div></div>
@@ -196,6 +198,7 @@
     <button class="btn" id="mHow">Comment jouer</button>
     <button class="btn" id="mSound">Son et vibrations : activés</button>
     <button class="btn" id="mGyro">Stabilisation gyroscope : activée</button>
+    <button class="btn hidden" id="mCam">Ta caméra</button>
     <button class="btn hidden" id="mDecor">Décor</button>
     <button class="btn ghost" id="mQuit">Quitter</button>
     <button class="btn ghost" id="mClose">Fermer</button>
