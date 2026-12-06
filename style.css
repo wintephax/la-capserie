@@ -116,7 +116,8 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:1px}
 .seg.wide{width:100%;justify-content:space-between;background:#1f1f1f;margin-top:4px}
 .seg.wide button{flex:1;padding:10px 0;font-size:16px}
 #setup h2{margin:12px 0 0}
-#crosshair{transition:none}
+#crosshair{transition:opacity .15s}
+#crosshair.flying{opacity:0}
 
 /* Ta bouteille (vue en coin, parties à deux téléphones) */
 #homeBox{position:absolute;left:10px;bottom:calc(108px + var(--safe-bot));width:118px;height:158px;border-radius:14px;overflow:hidden;

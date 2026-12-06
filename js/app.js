@@ -339,7 +339,7 @@
     if (hitScaleShown !== c.hitScale) {
       hitScaleShown = c.hitScale;
       targetCap.clear();
-      const vis = Math.min(c.hitScale, 1.8); // on grossit un peu la capsule visible en mode facile
+      const vis = CAP_VIS; // capsule visible de la largeur du goulot (la zone de contact, elle, dépend de la difficulté)
       const cap = makeCap(vis); cap.rotation.x = Math.PI; // retournée sur le goulot
       targetCap.add(cap);
       targetCap.userData.scale = vis;
@@ -850,7 +850,7 @@
   // Aperçu de la trajectoire (mode Jauge, en entraînement ou en Facile)
   function updateAim() {
     if (!gauge || !gauge.preview || !anchor.visible) { aimDots.visible = false; return; }
-    const sp = shotParams(), tp = throwParams(gaugeValue(), sp.lateral, sp.elev);
+    const sp = shotParams(), tp = throwParams(gaugeValue(), sp.lateral + sway.ax, sp.elev + sway.ay); // même tremblement que le vrai lancer
     const ps = new Phys.Sim(tp.pos, tp.vel, { targetUp: false, curve: sp.curve, side: tp.side, wind: wind.vec });
     const arr = aimDots.geometry.attributes.position.array;
     let n = 0;
@@ -1094,7 +1094,7 @@
     floor.rotation.x = -Math.PI / 2; sc.add(floor);
     home.bottle = makeBottle(); sc.add(home.bottle);
     home.cap = new THREE.Group();
-    const c = makeCap(Math.min(cfg().hitScale, 1.8)); c.rotation.x = Math.PI; home.cap.add(c); home.cap.userData.scale = Math.min(cfg().hitScale, 1.8);
+    const c = makeCap(CAP_VIS); c.rotation.x = Math.PI; home.cap.add(c); home.cap.userData.scale = CAP_VIS;
     sc.add(home.cap);
     home.proj = makeCap(1); home.proj.visible = false; sc.add(home.proj);
     const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(90 * 3), 3));
@@ -1219,20 +1219,32 @@
 
   // ---------- Ivresse : le viseur tangue quand on a bu ----------
   const sway = { ax: 0, ay: 0, k: 0 };
+  const CAP_VIS = 0.95; // capsule posée : rayon 13,8 mm, comme le goulot (13,5 mm)
   function drunkLevel() { // 0 à 1 : une bière et demie bue = tangage maximum
     if (mode === 'solo' || !state) return 0;
     const i = mode === 'local' ? state.turn : me, b = Rules.beerInfo(state, i);
     const drunk = b ? b.drunk / b.portions : (state.players[i].drinks || 0) / 4;
     return clamp(drunk / 1.5, 0, 1);
   }
+  // Le viseur bouge toujours un tout petit peu : on lance quand il passe sur la capsule.
+  // Plus on a bu (donc perdu de revanches), plus il bouge, sans jamais devenir injouable.
+  const SWAY_BASE = 0.4, swV = new THREE.Vector3();
   function stepSway(now) {
-    const k = drunkLevel(); sway.k += (k - sway.k) * 0.05;
+    const k = SWAY_BASE + (1 - SWAY_BASE) * drunkLevel(); sway.k += (k - sway.k) * 0.05;
     const t = now / 1000, a = sway.k;
-    // mouvement lent et irrégulier (somme de sinus), en radians
-    sway.ax = a * 0.055 * (Math.sin(t * 0.9) * 0.6 + Math.sin(t * 2.3 + 1.3) * 0.3 + Math.sin(t * 5.1 + 0.7) * 0.1);
-    sway.ay = a * 0.035 * (Math.sin(t * 1.1 + 2.1) * 0.6 + Math.sin(t * 2.9 + 0.4) * 0.3 + Math.sin(t * 4.7) * 0.1);
-    const px = window.innerHeight * 0.9; // radians -> pixels à l'écran (à peu près)
-    $('crosshair').style.transform = a > 0.01 ? 'translate(' + (sway.ax * px).toFixed(1) + 'px,' + (-sway.ay * px).toFixed(1) + 'px)' : '';
+    // mouvement lent et irrégulier (somme de sinus), en radians ; il repasse souvent par le centre
+    sway.ax = a * 0.05 * (Math.sin(t * 0.9) * 0.6 + Math.sin(t * 2.3 + 1.3) * 0.3 + Math.sin(t * 5.1 + 0.7) * 0.1);
+    sway.ay = a * 0.03 * (Math.sin(t * 1.1 + 2.1) * 0.6 + Math.sin(t * 2.9 + 0.4) * 0.3 + Math.sin(t * 4.7) * 0.1);
+    const ch = $('crosshair');
+    ch.classList.toggle('flying', !!sim); // capsule lancée : on enlève le viseur pour bien la voir
+    // place le viseur exactement là où partirait la capsule (projection par la caméra)
+    let x = sway.ax * window.innerHeight * 0.9, y = -sway.ay * window.innerHeight * 0.9;
+    if (camera && renderer && camera.projectionMatrix) {
+      swV.set(Math.tan(sway.ax), Math.tan(sway.ay), -1).applyMatrix4(camera.projectionMatrix);
+      const el = renderer.domElement, w = el.clientWidth || window.innerWidth, h = el.clientHeight || window.innerHeight;
+      if (isFinite(swV.x) && isFinite(swV.y)) { x = swV.x / 2 * w; y = -swV.y / 2 * h; }
+    }
+    ch.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
   }
 
   // ---------- Boucle ----------
@@ -1707,7 +1719,7 @@
       gyroCarry(new THREE.Vector3().fromArray(p), new THREE.Quaternion(), r0, r1, oP, oQ); return oP.toArray();
     },
     get wind() { return { w: wind.w, vec: wind.vec.slice(), dir: wind.dir.toArray() }; }, get lane() { return { back: lane.back, dir: lane.dir.toArray() }; },
-    get level() { return curLevel().n; }, get home() { return { on: home.on, rep: !!home.rep, capMode: home.capMode, fill: home.fill }; }, playReplay: (m) => playReplay(m), get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
+    get level() { return curLevel().n; }, get crosshair() { const c = $('crosshair'); return { flying: c.classList.contains('flying'), tf: c.style.transform }; }, get home() { return { on: home.on, rep: !!home.rep, capMode: home.capMode, fill: home.fill }; }, playReplay: (m) => playReplay(m), get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
     get capMode() { return capAnim.mode; }, get capPos() { return targetCap.position.toArray(); }, get impact() { return sim && sim.impact; },
     camFrame: () => { const f = camFrame(); return { pos: f.pos.toArray(), fwd: f.fwd.toArray(), up: f.up.toArray(), right: f.right.toArray() }; },
   };

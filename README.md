@@ -51,3 +51,4 @@ puis http://localhost:8000 (la caméra marche sur localhost). Pour un téléphon
 - Bouteille vide : son plus clair, elle vacille plus, et un gros choc dans le haut du verre peut faire tomber la capsule (aléatoire, `SHAKE_Y`/`SHAKE_V` dans `js/physics.js`).
 - Plus on a bu, plus le viseur tangue, et la capsule part là où il tangue.
 - **Ta bouteille** (parties à deux téléphones) : petite vue en bas à gauche avec ta bouteille, ta bière et ta capsule. Le téléphone qui lance enregistre le vol et l'envoie (message `replay`), l'autre le rejoue un peu ralenti : on voit la capsule arriver, toucher, et sa capsule tomber.
+- **Viseur** : il bouge toujours un tout petit peu (`SWAY_BASE` dans `js/app.js`), on lance quand il passe sur la capsule ; il bouge plus quand on a bu. Il est placé exactement là où partirait la capsule, et disparaît pendant le lancer. La capsule posée a la largeur du goulot (`CAP_VIS`) ; la zone de contact, elle, dépend toujours de la difficulté.
