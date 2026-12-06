@@ -238,8 +238,8 @@
     const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 40), glass);
     body.renderOrder = 2;
     // la bière dedans : son niveau suit ce qu'il reste au joueur
-    beerMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0xc77a12, roughness: 0.3, metalness: 0, transparent: true, opacity: 0.92 }));
-    foamMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.9 }));
+    const beerMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0xc77a12, roughness: 0.3, metalness: 0, transparent: true, opacity: 0.92 }));
+    const foamMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.9 }));
     foamMesh.rotation.x = -Math.PI / 2;
     beerMesh.renderOrder = 1; foamMesh.renderOrder = 1;
     const label = new THREE.Mesh(new THREE.CylinderGeometry(0.0313, 0.0313, 0.05, 40, 1, true), new THREE.MeshStandardMaterial({ map: labelTexture(), roughness: 0.8 }));
@@ -254,16 +254,19 @@
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.001;
     g.add(shadow, beerMesh, foamMesh, body, label, shine);
-    setBeerLevel(1);
+    g.userData.beer = { mesh: beerMesh, foam: foamMesh, shown: -1 };
+    setBeerLevel(g, 1);
     return g;
   }
   // Bière restante (0 à 1) -> hauteur du liquide : le corps de la bouteille contient presque tout
-  let beerMesh = null, foamMesh = null, beerShown = -1, beerFill = 1, beerWant = 1;
+  let beerFill = 1, beerWant = 1;
   const BEER_TOP = 0.19;
   function beerHeight(f) { return f <= 0 ? 0 : 0.006 + Math.pow(f, 1.1) * (BEER_TOP - 0.006); }
-  function setBeerLevel(f) {
-    if (!beerMesh || Math.abs(f - beerShown) < 0.002) return;
-    beerShown = f;
+  function setBeerLevel(bottle, f) {
+    const B = bottle && bottle.userData.beer;
+    if (!B || Math.abs(f - B.shown) < 0.002) return;
+    B.shown = f;
+    const beerMesh = B.mesh, foamMesh = B.foam;
     const h = beerHeight(f);
     beerMesh.visible = foamMesh.visible = h > 0.003;
     if (!beerMesh.visible) return;
@@ -870,12 +873,26 @@
     sim = new Phys.Sim(tp.pos, tp.vel, { hitScale: c.hitScale, slide: c.slide, targetUp: !targetIsDown(), curve: curve || 0, side: tp.side, wind: wind.vec.slice(), fill: beerFill });
     projectile.quaternion.setFromAxisAngle(XA, 0.3);
     projW.set(0, sim.spin, 0).applyQuaternion(projectile.quaternion); // elle part à plat en tournant sur elle-même
-    simInfo = { curve: !!curve, bouncesAtHit: 0, bottleAtHit: 0, reported: false };
+    simInfo = { curve: !!curve, bouncesAtHit: 0, bottleAtHit: 0, reported: false, rec: { pts: [[0, tp.pos[0], tp.pos[1], tp.pos[2]]], ev: [], sent: false } };
     trailPts = [];
     projectile.visible = true;
     flightEnd = 0;
     sfx.whoosh(); buzz(15);
     if (mode === 'host' || mode === 'guest') send({ t: 'fx', kind: 'throw', player: me });
+  }
+
+  function sendReplay(rec, s) {
+    rec.sent = true;
+    if (!(mode === 'host' || mode === 'guest')) return;
+    const r3 = (x) => Math.round(x * 1000) / 1000;
+    let pts = rec.pts;
+    if (pts.length > 110) { const k = Math.ceil(pts.length / 110); pts = pts.filter((_, i) => i % k === 0 || i === pts.length - 1); }
+    send({
+      t: 'replay', player: me,
+      pts: pts.map((q) => q.map(r3)),
+      ev: rec.ev.map((e) => ({ t: r3(e.t), type: e.type, kind: e.kind, knock: e.knock, speed: r3(e.speed || 0), at: (e.at || [0, 0, 0]).map(r3), n: e.n ? e.n.map(r3) : null, u: e.u ? e.u.map(r3) : null })),
+      vEnd: s.v.map(r3), done: !!s.done,
+    });
   }
 
   function targetIdx() {
@@ -893,6 +910,15 @@
     if (!sim) return;
     if (!sim.done) {
       const ev = sim.step(dt);
+      const rec = simInfo.rec;
+      if (rec && !rec.sent) { // on enregistre le vol pour le rejouer chez l'adversaire, devant sa bouteille
+        rec.pts.push([sim.t, sim.p[0], sim.p[1], sim.p[2]]);
+        for (const e of ev) if (e.type === 'floor' || e.type === 'bottle' || e.type === 'cap') {
+          rec.ev.push({ t: sim.t, type: e.type, kind: e.kind, knock: !!e.knock, speed: e.speed, at: e.at, n: e.n || (sim.impact && sim.impact.n), u: e.type === 'cap' && sim.impact ? sim.impact.u : null });
+        }
+        // envoyé au choc sur la capsule, ou à la fin du vol (un lob ou un rebond peut toucher tard)
+        if (ev.some((e) => e.type === 'cap') || sim.done) sendReplay(rec, sim);
+      }
       for (const e of ev) {
         if (e.type === 'floor') { const st = Math.min(1, e.speed / 2.5); sfx.floor(st); burst(e.at, 3 + (st * 4 | 0), 0.5, DUST, 0.5); tumble(8 + st * 14); }
         if (e.type === 'bottle') {
@@ -1041,6 +1067,156 @@
     $('hint').textContent = w || (throwMode === 'swipe' ? (demo ? 'Glisse vers le haut, en biais pour viser à gauche ou à droite' : 'Vise avec le viseur, puis glisse vers le haut') : 'Maintiens appuyé, relâche au bon niveau');
   }
 
+  // ---------- Ta bouteille (parties à deux téléphones) ----------
+  // Petite vue en coin : ta bouteille, ta bière, ta capsule. Le lancer de l'adversaire y est rejoué :
+  // on voit la capsule arriver, toucher (ou pas), et ta capsule tomber.
+  const home = { on: false, r: null, scene: null, cam: null, bottle: null, cap: null, proj: null, trail: null, trailN: 0,
+    rep: null, lastRep: -1e9, frame: 0, fill: 1, dir: new THREE.Vector3(0, 0, 1),
+    capMode: 'on', capP: new THREE.Vector3(), capV: new THREE.Vector3(), capW: new THREE.Vector3(), capT: 0, wob: 0, wobPsi: 0, shake: { t: 9, ax: 0, az: 0 } };
+  const homeRecent = () => performance.now() - home.lastRep < 4000;
+  function initHome() {
+    if (home.on) return;
+    const box = $('homeBox'), cv = $('homeView');
+    try { home.r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); } catch (e) { return; }
+    home.on = true;
+    box.classList.remove('hidden'); document.body.classList.add('vs');
+    home.r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    home.r.setSize(cv.clientWidth || 128, cv.clientHeight || 170, false);
+    home.r.outputEncoding = THREE.sRGBEncoding;
+    const sc = home.scene = new THREE.Scene();
+    sc.add(new THREE.HemisphereLight(0xfff4e0, 0x403020, 0.8));
+    const dl = new THREE.DirectionalLight(0xffffff, 0.7); dl.position.set(0.5, 2, 1); sc.add(dl);
+    const fc = document.createElement('canvas'); fc.width = fc.height = 128;
+    const fg = fc.getContext('2d'), gr = fg.createRadialGradient(64, 64, 4, 64, 64, 64);
+    gr.addColorStop(0, '#6b5a45'); gr.addColorStop(0.6, '#3a3128'); gr.addColorStop(1, 'rgba(20,17,13,0)');
+    fg.fillStyle = gr; fg.fillRect(0, 0, 128, 128);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(fc), transparent: true, depthWrite: false }));
+    floor.rotation.x = -Math.PI / 2; sc.add(floor);
+    home.bottle = makeBottle(); sc.add(home.bottle);
+    home.cap = new THREE.Group();
+    const c = makeCap(Math.min(cfg().hitScale, 1.8)); c.rotation.x = Math.PI; home.cap.add(c); home.cap.userData.scale = Math.min(cfg().hitScale, 1.8);
+    sc.add(home.cap);
+    home.proj = makeCap(1); home.proj.visible = false; sc.add(home.proj);
+    const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(90 * 3), 3));
+    home.trail = new THREE.Line(tg, new THREE.LineBasicMaterial({ color: 0xff6a5a, transparent: true, opacity: 0.85 }));
+    home.trail.frustumCulled = false; home.trail.visible = false; sc.add(home.trail);
+    home.cam = new THREE.PerspectiveCamera(46, (cv.clientWidth || 128) / (cv.clientHeight || 170), 0.01, 20);
+    homeAim(new THREE.Vector3(0, 0, 1));
+    homeCapReset();
+  }
+  // caméra derrière ta bouteille, tournée vers celui qui lance : on voit la capsule arriver
+  function homeAim(towardThrower) {
+    home.dir.copy(towardThrower).setY(0); if (home.dir.lengthSq() < 1e-4) home.dir.set(0, 0, 1); home.dir.normalize();
+    const side = laneV.crossVectors(UP, home.dir).normalize();
+    home.cam.position.copy(home.dir).multiplyScalar(-0.42).addScaledVector(side, 0.05).setY(0.3);
+    home.cam.lookAt(home.dir.x * 0.4, 0.13, home.dir.z * 0.4);
+  }
+  const homeCapH = () => Phys.CAP.h * (home.cap.userData.scale || 1) / 2;
+  function homeCapReset() {
+    home.capMode = 'on'; home.cap.position.set(0, Phys.CAP_Y + 0.0005, 0); home.cap.rotation.set(0, 0, 0); home.cap.quaternion.identity();
+  }
+  function homeCapDown() {
+    home.capMode = 'down';
+    const side = laneV.crossVectors(UP, home.dir).normalize();
+    home.cap.position.set(-home.dir.x * 0.12 + side.x * 0.06, homeCapH(), -home.dir.z * 0.12 + side.z * 0.06);
+    home.cap.rotation.set(0, 0.6, 0);
+  }
+  function playReplay(m) {
+    if (!home.on || !m || !Array.isArray(m.pts) || m.pts.length < 2) return;
+    const pts = m.pts.filter((q) => Array.isArray(q) && q.length === 4 && q.every((x) => typeof x === 'number' && isFinite(x))).slice(0, 130);
+    if (pts.length < 2) return;
+    const ev = (Array.isArray(m.ev) ? m.ev : []).filter((e) => e && typeof e.t === 'number').slice(0, 20);
+    home.rep = { pts, ev, i: 0, t: 0, end: pts[pts.length - 1][0], v: Array.isArray(m.vEnd) ? m.vEnd.map(Number) : [0, 0, 0], tail: 0, p: new THREE.Vector3(), spin: rnd(18, 28) };
+    home.lastRep = performance.now();
+    homeAim(laneV.set(pts[0][1], 0, pts[0][3]));
+    if (home.capMode !== 'on' && !(state && state.capDown[me])) homeCapReset();
+    home.proj.visible = true; home.trailN = 0; home.trail.visible = true;
+    $('homeBox').classList.add('incoming');
+  }
+  function homeShake(n, speed, y) {
+    const e = 1 - home.fill, l = Math.hypot(n[0], n[2]) || 1, a = Math.min(0.04 + e * 0.07, speed * (0.006 + e * 0.009) * clamp(y / Phys.BOTTLE.height, 0.15, 1));
+    home.shake.ax = a * -n[2] / l; home.shake.az = a * n[0] / l; home.shake.t = 0;
+  }
+  function stepHome(dt, now) {
+    if (!home.on) return;
+    const R = home.rep;
+    let busy = !!R || home.capMode === 'fly' || home.capMode === 'wobble' || home.shake.t < 2;
+    // bière : ce qu'il te reste
+    const bi = state && Rules.beerInfo(state, me), want = bi ? bi.fill : 1;
+    if (Math.abs(home.fill - want) > 0.002) { home.fill = want > home.fill + 0.5 ? want : home.fill + (want - home.fill) * (1 - Math.exp(-dt * 2.2)); setBeerLevel(home.bottle, home.fill); busy = true; }
+    if (R) {
+      R.t += dt * 0.75; // un peu ralenti, pour bien voir
+      while (R.ev.length && R.ev[0].t <= R.t) {
+        const e = R.ev.shift(), st = clamp((e.speed || 0) / 6, 0, 1);
+        if (e.type === 'floor') sfx.floor(st * 0.7);
+        else if (e.type === 'bottle') { sfx.glass(st, (e.at ? e.at[1] : 0.1) / Phys.BOTTLE.height, home.fill); if (e.n) homeShake(e.n, e.speed || 2, e.at ? e.at[1] : 0.1); }
+        else if (e.type === 'cap') {
+          if (e.knock && e.u) {
+            sfx.clink(st); buzz([80, 40, 80]);
+            home.capMode = 'fly'; home.capT = 0;
+            home.capP.copy(home.cap.position); home.capV.set(e.u[0], e.u[1], e.u[2]).multiplyScalar(0.7);
+            if (home.capV.length() > 3.5) home.capV.setLength(3.5);
+            home.capW.set(rnd(-1, 1), rnd(-0.5, 0.5), rnd(-1, 1)).setLength(rnd(14, 26));
+          } else { sfx.graze(st); home.capMode = 'wobble'; home.capT = 0; home.wob = 0.3; home.wobPsi = rnd(0, 6.28); }
+        }
+      }
+      const P = R.pts;
+      if (R.t <= R.end) {
+        while (R.i < P.length - 2 && P[R.i + 1][0] < R.t) R.i++;
+        const a = P[R.i], b = P[R.i + 1], k = clamp((R.t - a[0]) / ((b[0] - a[0]) || 1e-3), 0, 1);
+        R.p.set(a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k);
+      } else { // après l'impact : elle continue sur sa lancée et retombe
+        R.tail += dt * 0.75;
+        R.v[1] -= Phys.G * dt * 0.75;
+        R.p.x += R.v[0] * dt * 0.75; R.p.y += R.v[1] * dt * 0.75; R.p.z += R.v[2] * dt * 0.75;
+        if (R.p.y < Phys.CAP.r * 0.3) { R.p.y = Phys.CAP.r * 0.3; R.v[1] = Math.abs(R.v[1]) * 0.4; R.v[0] *= 0.6; R.v[2] *= 0.6; }
+      }
+      home.proj.position.copy(R.p);
+      home.proj.rotation.y += R.spin * dt;
+      if (home.trailN < 90) {
+        const arr = home.trail.geometry.attributes.position.array;
+        arr[home.trailN * 3] = R.p.x; arr[home.trailN * 3 + 1] = R.p.y; arr[home.trailN * 3 + 2] = R.p.z;
+        home.trailN++; home.trail.geometry.setDrawRange(0, home.trailN); home.trail.geometry.attributes.position.needsUpdate = true;
+      }
+      if (R.tail > 1.1 || R.t > 6) { home.rep = null; home.proj.visible = false; home.trail.visible = false; $('homeBox').classList.remove('incoming'); }
+    }
+    // ta capsule
+    const c = home.cap;
+    if (home.capMode === 'fly') {
+      home.capT += dt; home.capV.y -= Phys.G * dt; home.capP.addScaledVector(home.capV, dt);
+      rotStep(c.quaternion, home.capW, dt);
+      if (home.capP.y < homeCapH() && home.capV.y < 0) {
+        home.capP.y = homeCapH();
+        if (-home.capV.y > 0.6) { home.capV.y *= -0.4; home.capV.x *= 0.6; home.capV.z *= 0.6; home.capW.multiplyScalar(0.5); sfx.tick(0.3); }
+        else { home.capMode = 'down'; c.quaternion.setFromAxisAngle(UP, rnd(0, 6)); }
+      }
+      if (home.capT > 3) home.capMode = 'down';
+      c.position.copy(home.capP);
+    } else if (home.capMode === 'wobble') {
+      home.capT += dt; const tl = home.wob * Math.exp(-3.2 * home.capT); home.wobPsi += 15 * dt;
+      c.quaternion.setFromAxisAngle(UP, home.wobPsi).multiply(qA.setFromAxisAngle(XA, tl)).multiply(qB.setFromAxisAngle(UP, -home.wobPsi));
+      c.position.set(0, Phys.CAP_Y + 0.0005 + LIP * Math.sin(tl), 0);
+      if (tl < 0.01) homeCapReset();
+    } else if (!R) { // au repos : suit l'état de la partie (capsule tombée ou remise)
+      const down = !!(state && state.capDown[me]);
+      if (down && home.capMode === 'on') homeCapDown();
+      else if (!down && home.capMode === 'down') homeCapReset();
+    }
+    // la bouteille tremble
+    const S = home.shake;
+    if (S.t < 2) {
+      S.t += dt; const f = Math.exp(-(5.5 - 2.5 * (1 - home.fill)) * S.t) * Math.sin(S.t * (44 - 14 * (1 - home.fill)));
+      home.bottle.rotation.set(S.ax * f, 0, S.az * f);
+      if (home.capMode === 'on') { c.position.set(-Phys.CAP_Y * home.bottle.rotation.z, Phys.CAP_Y + 0.0005, Phys.CAP_Y * home.bottle.rotation.x); c.rotation.set(home.bottle.rotation.x, 0, home.bottle.rotation.z); }
+    }
+    // la vue grandit quand une capsule arrive : on suit la taille de la boîte
+    const cv = home.r.domElement, w = cv.clientWidth, h = cv.clientHeight;
+    if (w && h && (w !== home.w || h !== home.h)) { home.w = w; home.h = h; home.r.setSize(w, h, false); home.cam.aspect = w / h; home.cam.updateProjectionMatrix(); busy = true; }
+    // rendu : à chaque image pendant l'action, sinon de temps en temps
+    home.frame++;
+    if (busy || home.frame % 15 === 0) home.r.render(home.scene, home.cam);
+  }
+
   // ---------- Ivresse : le viseur tangue quand on a bu ----------
   const sway = { ax: 0, ay: 0, k: 0 };
   function drunkLevel() { // 0 à 1 : une bière et demie bue = tangage maximum
@@ -1148,7 +1324,7 @@
     if (beerFill !== beerWant) { // la bière descend doucement (ou une bouteille neuve arrive)
       beerFill = beerWant > beerFill + 0.5 ? beerWant : beerFill + (beerWant - beerFill) * (1 - Math.exp(-dt * 2.2));
       if (Math.abs(beerFill - beerWant) < 0.003) beerFill = beerWant;
-      setBeerLevel(beerFill);
+      setBeerLevel(bottleGroup, beerFill);
     }
     stepSway(now);
     const gdt = now < slowUntil ? dt * 0.35 : dt; // court ralenti au moment où la capsule tombe
@@ -1162,6 +1338,7 @@
     updateAim();
     if (overlayOpen()) return; // un écran plein (règles, fin de partie) cache la 3D : inutile de la dessiner
     renderer.render(scene, camera);
+    stepHome(gdt, now);
   }
   function overlayOpen() { return !$('how').classList.contains('hidden') || !$('over').classList.contains('hidden'); }
 
@@ -1208,7 +1385,7 @@
       if (L.win) { if (mode === 'local' || isMine(L.player)) sfx.win(); else sfx.fail(); return; }
       if (mode === 'local') toast(fig + P[L.player].name + ' la fait tomber ! +' + L.gain, P[other].name + ' remet sa capsule : revanche x' + state.level, 3200);
       else if (isMine(L.player)) toast(fig + 'Tombée ! +' + L.gain, P[other].name + ' a droit à sa revanche (x' + state.level + ')', 3200);
-      else { toast(P[L.player].name + ' a fait tomber ta capsule !', 'Remets-la et prends ta revanche (x' + state.level + ')', 3600); sfx.clink(); buzz([80, 40, 80]); }
+      else { toast(P[L.player].name + ' a fait tomber ta capsule !', 'Remets-la et prends ta revanche (x' + state.level + ')', 3600); if (!homeRecent()) { sfx.clink(); buzz([80, 40, 80]); } }
     } else if (L.type === 'replaced') {
       toast('Revanche x' + L.level + ' !', mode === 'local' || isMine(L.player) ? 'À toi de jouer, ' + P[L.player].name : P[L.player].name + ' va tenter sa revanche', 2200);
     } else if (L.type === 'revengeFail') {
@@ -1380,6 +1557,8 @@
       const before = state;
       act({ kind: a.kind, player: a.player, result: a.result, figure: !!a.figure });
       if (state === before) send({ t: 'state', s: state }); // action refusée : on renvoie l'état pour resynchroniser
+    } else if (m.t === 'replay') {
+      playReplay(m);
     } else if (m.t === 'fx' && m.kind === 'throw') {
       toast(state.players[1].name + ' lance…', '', 900);
     }
@@ -1397,6 +1576,7 @@
         applyState(m.s);
       }
       if (m.t === 'fx' && m.kind === 'throw' && state) toast(state.players[0].name + ' lance…', '', 900);
+      if (m.t === 'replay' && state) playReplay(m);
     });
     c.on('close', () => { if (conn !== c) return; setNet('Partie ' + joinedCode + ' · déconnecté, reconnexion…', false); });
   }
@@ -1427,6 +1607,7 @@
     document.body.classList.add('playing');
     keepAwake();
     startAR();
+    if (mode === 'host' || mode === 'guest') initHome();
     renderHud();
   }
   // Avant une vraie partie (pas l'entraînement) : bière en combien de fois, combien de bières, score
@@ -1526,7 +1707,7 @@
       gyroCarry(new THREE.Vector3().fromArray(p), new THREE.Quaternion(), r0, r1, oP, oQ); return oP.toArray();
     },
     get wind() { return { w: wind.w, vec: wind.vec.slice(), dir: wind.dir.toArray() }; }, get lane() { return { back: lane.back, dir: lane.dir.toArray() }; },
-    get level() { return curLevel().n; }, get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
+    get level() { return curLevel().n; }, get home() { return { on: home.on, rep: !!home.rep, capMode: home.capMode, fill: home.fill }; }, playReplay: (m) => playReplay(m), get beerFill() { return beerFill; }, get sway() { return Object.assign({}, sway); }, act: (a) => act(a), setSoloLevel(n) { soloLevel = n - 1; renderHud(); }, rollWind, Ratings,
     get capMode() { return capAnim.mode; }, get capPos() { return targetCap.position.toArray(); }, get impact() { return sim && sim.impact; },
     camFrame: () => { const f = camFrame(); return { pos: f.pos.toArray(), fwd: f.fwd.toArray(), up: f.up.toArray(), right: f.right.toArray() }; },
   };
