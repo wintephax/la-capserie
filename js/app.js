@@ -354,8 +354,9 @@
   function applyDecor(id) {
     decorId = id; store.set('decor', id);
     if (!demo || !scene) return;
-    if (decorGroup) units.remove(decorGroup);
-    if (coasterMesh) { world.remove(coasterMesh); coasterMesh = null; }
+    if (decorGroup) { units.remove(decorGroup); disposeTree(decorGroup); decorGroup = null; }
+    if (coasterMesh) { world.remove(coasterMesh); disposeTree(coasterMesh); coasterMesh = null; }
+    if (scene.background && scene.background.isTexture) scene.background.dispose();
     const d = Decor.build(id, THREE), m = cfg().markerM;
     decorGroup = d.group; units.add(decorGroup); // fixe dans la pièce : seule la bouteille recule
     // les distances des lampes et du brouillard sont en unités de la scène (taille du marqueur), pas en mètres
@@ -366,6 +367,15 @@
     dirLight.intensity = d.dir;
     if (d.coaster) { coasterMesh = Decor.coaster(THREE); world.add(coasterMesh); }
     document.body.style.background = d.bg ? '#000' : 'radial-gradient(ellipse at 50% 30%,#3a3128,#14110d)';
+  }
+  // libère la mémoire graphique d'un décor qu'on quitte (géométries, matériaux et textures partagés comptés une fois)
+  function disposeTree(root) {
+    const geo = new Set(), mat = new Set(), tx = new Set();
+    root.traverse((o) => {
+      if (o.geometry) geo.add(o.geometry);
+      (Array.isArray(o.material) ? o.material : o.material ? [o.material] : []).forEach((m) => { mat.add(m); if (m.map) tx.add(m.map); });
+    });
+    geo.forEach((g) => g.dispose()); tx.forEach((t) => t.dispose()); mat.forEach((m) => m.dispose());
   }
   function decorName(id) { const d = Decor.LIST.find((x) => x.id === id); return d ? d.name : id; }
 
